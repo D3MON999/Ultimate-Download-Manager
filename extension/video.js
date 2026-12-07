@@ -289,6 +289,16 @@ button:focus-visible { outline: 2px solid #ffffff; outline-offset: -2px; }
     return found;
   }
 
+  // An ad's player (an ad SDK's layer over the real player, an ad slot): never the video.
+  const AD_BOX = /(^|[\s_-])(ima-ad|ima-ad-container|ad-?container|ad-?slot|ad-?player|ad-?video|ad-?overlay|adsbygoogle|google_ads|vjs-ad|preroll|outstream|advert(isement)?)([\s_-]|$)/i;
+  function inAd(v) {
+    for (let n = v, i = 0; n && i < 8; i += 1, n = n.parentElement) {
+      const name = `${typeof n.className === "string" ? n.className : ""} ${n.id || ""}`;
+      if (AD_BOX.test(name)) return true;
+    }
+    return false;
+  }
+
   function eligible(v) {
     if (!v.isConnected || isDismissed(v)) return false;
     const r = v.getBoundingClientRect();
@@ -296,22 +306,40 @@ button:focus-visible { outline: 2px solid #ffffff; outline-offset: -2px; }
     if (audio ? !v.controls || r.width < MIN_W || r.height < MIN_AUDIO_H : r.width < MIN_W || r.height < MIN_H) {
       return false;
     }
-    // A short muted loop without controls: a moving picture, not something to save.
-    if (v.muted && v.loop && !v.controls && !(v.duration > CLIP_S)) return false;
+    // A short muted loop without controls: a moving picture, not something to save. A muted
+    // looping autoplay without controls, however long: a page's background.
+    if (v.muted && v.loop && !v.controls && (!(v.duration > CLIP_S) || v.autoplay)) return false;
+    if (inAd(v)) return false;
     const s = getComputedStyle(v);
     return s.visibility !== "hidden" && s.display !== "none" && Number(s.opacity) > 0.05;
   }
 
-  // The topmost eligible video under (x, y): players lay their controls over the video, so the
-  // video itself rarely gets the pointer's events.
+  // The eligible video under (x, y): players lay their controls over the video, so the video
+  // itself rarely gets the pointer's events. Where several overlap (a player's preview under
+  // its video, a layer of previews), the one playing with sound wins, then the smallest.
   function videoAt(x, y) {
     let best = null;
     for (const v of [...videos, ...audios, ...shadowVideos()]) {
       const r = v.getBoundingClientRect();
       if (x < r.left || x > r.right || y < r.top || y > r.bottom || !eligible(v)) continue;
-      if (!best || r.width * r.height < best.r.width * best.r.height) best = { v, r };
+      const rank = (!v.paused && !v.ended ? 2 : 0) + (!v.muted ? 1 : 0);
+      const area = r.width * r.height;
+      if (!best || rank > best.rank || (rank === best.rank && area < best.area)) best = { v, rank, area };
     }
     return best && best.v;
+  }
+
+  // What the background needs to tell this player's stream from the page's others (pick.js):
+  // when it last began loading (page.js), its length, whether it plays, whether it plays from a
+  // stream (blob:, or no address yet).
+  function hintFor(v) {
+    const times = (globalThis.__udmMediaTimes && globalThis.__udmMediaTimes.get(v)) || {};
+    return {
+      loadedAt: times.loadedAt || 0,
+      duration: Number.isFinite(v.duration) ? v.duration : 0,
+      playing: !v.paused && !v.ended,
+      blob: !/^https?:/i.test(v.currentSrc || ""),
+    };
   }
 
   // ---- placing it -------------------------------------------------------------------------
@@ -370,7 +398,8 @@ button:focus-visible { outline: 2px solid #ffffff; outline-offset: -2px; }
   }
 
   function position() {
-    if (!video) return;
+    // Its player gone (the button held under the pointer): it stays where it was.
+    if (!live()) return;
     const { r, w, roomX, roomY } = rects();
     // A narrow video gets the icon only.
     pill.classList.toggle("compact", r.width < 360);
@@ -418,10 +447,40 @@ button:focus-visible { outline: 2px solid #ffffff; outline-offset: -2px; }
     return !fullscreen();
   }
 
+  // What the button sends for its video, kept while it is shown: a feed's hover preview (YouTube's
+  // home page) ends as the pointer moves onto the button, which takes the page's pointer away from
+  // the card, and the preview's player goes with it. The click still downloads that video.
+  let held = null;
+  let heldAt = 0;
+  const live = () => Boolean(video && video.isConnected && eligible(video));
+  function capture() {
+    if (!live()) return;
+    const og = location.href === landedAt ? document.querySelector('meta[property="og:title"]')?.content : "";
+    const box = video.getBoundingClientRect();
+    held = {
+      drm: Boolean(video.mediaKeys),
+      msg: {
+        type: "video",
+        src: /^https?:/i.test(video.currentSrc || "") ? video.currentSrc : "",
+        // A page that moved in place keeps its first page's og:title; its document title follows.
+        title: (og || document.title || "").trim(),
+        url: videoPage(video),
+        // The middle of the video: where the background asks the page's own player what it plays.
+        at: { x: box.left + box.width / 2, y: box.top + box.height / 2 },
+        hint: hintFor(video),
+      },
+    };
+    heldAt = Date.now();
+  }
+  // The pointer is on the button or its menu is open: the button stays put, over the video it
+  // came for, whatever the page does under it.
+  const holding = () => root.matches(":hover") || menuOpen;
+
   function show(v) {
     if (video !== v) {
       video = v;
       closeMenu();
+      capture();
     }
     if (!attach()) return hide(true);
     root.style.setProperty("display", "block", "important");
@@ -449,18 +508,29 @@ button:focus-visible { outline: 2px solid #ffffff; outline-offset: -2px; }
   // While shown: follow the video (scrolling, layout) and fade when the pointer rests.
   function tick() {
     raf = 0;
-    if (!video || !video.isConnected || !eligible(video)) {
+    const hold = holding() && !dragging;
+    if (!live()) {
+      // Its player went (a hover preview ended) while the pointer is on the button: it stays
+      // where it is, for the video it was showing.
+      if (hold && held) {
+        raf = requestAnimationFrame(tick);
+        return;
+      }
       video = null;
+      held = null;
       return hide(true);
     }
     const r = video.getBoundingClientRect();
     const over =
       pointer.x >= r.left && pointer.x <= r.right && pointer.y >= r.top && pointer.y <= r.bottom;
-    const onButton = root.matches(":hover");
-    if (!onButton && !menuOpen && !dragging && !keyboardOn() && (!over || Date.now() - lastMove > IDLE_MS)) {
+    if (!hold && !dragging && !keyboardOn() && (!over || Date.now() - lastMove > IDLE_MS)) {
       return hide();
     }
-    position();
+    // Held still under the pointer; otherwise it follows the video and keeps what it would send.
+    if (!hold) {
+      position();
+      if (Date.now() - heldAt > 300) capture();
+    }
     raf = requestAnimationFrame(tick);
   }
 
@@ -473,7 +543,8 @@ button:focus-visible { outline: 2px solid #ffffff; outline-offset: -2px; }
 
   function look() {
     scan = 0;
-    if (dragging || allowed === false) return;
+    // On the button: it stays with its video (the page's preview under it may change).
+    if (dragging || allowed === false || holding()) return;
     const v = videoAt(pointer.x, pointer.y);
     if (!v) return;
     if (allowed === null) return void ask().then(() => allowed && look());
@@ -500,21 +571,17 @@ button:focus-visible { outline: 2px solid #ffffff; outline-offset: -2px; }
 
   // ---- acting ---------------------------------------------------------------------------------
   async function download() {
-    if (busy || !video) return;
+    if (busy || (!video && !held)) return;
     busy = true;
     try {
       closeMenu();
+      // Asked now while the player is there (one <video> plays many videos at the same address: a
+      // feed's previews); kept from when it was, once it is gone.
+      if (live()) capture();
+      if (!held) return;
       // Encrypted (DRM): no tool can save it; say so rather than send it.
-      if (video.mediaKeys) return flash("err", t("video_drm"));
-      const src = /^https?:/i.test(video.currentSrc || "") ? video.currentSrc : "";
-      // A page that moved in place keeps its first page's og:title; its document title follows.
-      const og = location.href === landedAt ? document.querySelector('meta[property="og:title"]')?.content : "";
-      const title = (og || document.title || "").trim();
-      // The middle of the video: where the background asks the page's own player what it plays.
-      const box = video.getBoundingClientRect();
-      const at = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
-      // Asked now, not kept: one <video> plays many videos at the same address (a feed's previews).
-      const r = await send({ type: "video", src, title, url: videoPage(video), at });
+      if (held.drm) return flash("err", t("video_drm"));
+      const r = await send(held.msg);
       if (r.gone) return;
       flash(r.ok ? "ok" : "err", t(r.ok ? "video_sent" : r.why === "options" ? "video_off" : r.why === "unnamed" ? "video_unnamed" : "video_failed"));
     } finally {
@@ -534,7 +601,7 @@ button:focus-visible { outline: 2px solid #ffffff; outline-offset: -2px; }
       flashing = false;
       pill.classList.remove(kind);
       label.textContent = idleLabel;
-      if (video) position();
+      if (live() && !holding()) position();
     }, 2200);
   }
 
@@ -677,11 +744,34 @@ button:focus-visible { outline: 2px solid #ffffff; outline-offset: -2px; }
     cancelAnimationFrame(scan);
     removeEventListener("pointermove", onMove, true);
     removeEventListener("keydown", onTab, true);
+    removeEventListener("contextmenu", onContext, true);
+    try {
+      ext.runtime.onMessage.removeListener(onAsk);
+    } catch {
+      // Gone with the extension.
+    }
     root.remove();
     allowed = false;
     video = null;
   }
   globalThis.__udmVideoButton = { alive: () => Boolean(ext.runtime?.id), teardown };
+  // The right-click menu's "Download with…" on a player: the background asks which player that
+  // was (the menu names none for a stream's player), as the button would send it.
+  let rightClicked = null;
+  const onContext = (e) => {
+    rightClicked = videoAt(e.clientX, e.clientY) || (e.target instanceof HTMLMediaElement ? e.target : null);
+  };
+  addEventListener("contextmenu", onContext, { capture: true, passive: true });
+  const onAsk = (m, _sender, reply) => {
+    if (!m || m.type !== "udm-context-video") return false;
+    reply(rightClicked && rightClicked.isConnected ? hintFor(rightClicked) : null);
+    return false;
+  };
+  try {
+    ext.runtime.onMessage.addListener(onAsk);
+  } catch {
+    // Cut off from the extension already.
+  }
   addEventListener("pointermove", onMove, { capture: true, passive: true });
   addEventListener("pointerdown", (e) => {
     if (menuOpen && !e.composedPath().includes(root)) closeMenu();

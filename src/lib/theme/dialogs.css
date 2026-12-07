@@ -1,7 +1,7 @@
 /* Dialogs, shared by every window of the app (the main page, Settings, the others). Global on
    purpose: they were the main page's, and Settings has its own file now. */
 .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72); backdrop-filter: blur(4px); animation: fade var(--t-fast) var(--ease); }
-.dialog, .cmd { position: fixed; left: 50%; top: 14vh; transform: translateX(-50%); width: min(560px, calc(100vw - 32px)); background: var(--card); border: 1px solid var(--line2); border-radius: var(--r-tile); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.8); animation: rise var(--t-base) var(--ease); }
+.dialog, .cmd { position: fixed; left: 50%; top: 14vh; transform: translateX(-50%); width: min(560px, calc(100vw - 32px)); background: var(--card); border: 1px solid var(--line2); border-radius: var(--r-tile); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.8); animation: udm-dialog-in var(--t-enter) var(--ease-enter) both; }
 .dialog { padding: var(--s5); display: flex; flex-direction: column; gap: var(--s2); max-height: 86vh; overflow: auto; }
 .dialog-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--s1); }
 .dialog h2 { margin: 0; font: 600 20px var(--head); }
@@ -89,3 +89,33 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .dialog .mono { font-family: var(--mono); }
 .dialog .small { font-size: 11.5px; }
 .set-pane > * { flex-shrink: 0; }
+.done-opts { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
+.done-head { color: var(--muted); font-size: 12.5px; }
+.dialog label.opt { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 9px 12px; border: 1px solid var(--line2); border-radius: 10px; color: var(--text-2); cursor: pointer; }
+.dialog label.opt:hover { border-color: var(--line3); }
+.dialog label.opt.on { border-color: var(--text-2); background: var(--card-hover); }
+.dialog label.opt input { width: 15px; height: 15px; margin: 2px 0 0; flex: none; accent-color: var(--text); }
+.dialog label.opt span { display: flex; flex-direction: column; gap: 2px; }
+.dialog label.opt b { font-weight: 500; font-size: 13.5px; color: var(--text); }
+.dialog label.opt small { font-size: 12px; color: var(--muted); line-height: 1.4; }
+
+/* The dialog rises from just below and settles (translateX keeps it centred). */
+@keyframes udm-dialog-in {
+  from { opacity: 0; transform: translateX(-50%) translateY(12px) scale(0.985); }
+  to { opacity: 1; transform: translateX(-50%); }
+}
+.acc-head { color: var(--muted); font-size: 12.5px; margin-top: 4px; display: flex; gap: 8px; align-items: baseline; }
+.acc-head .small { font-size: 11.5px; }
+.accents { display: flex; flex-wrap: wrap; gap: 8px; }
+.accents .sw { width: 30px; height: 30px; border-radius: 50%; border: 2px solid transparent; background: var(--sw); box-shadow: inset 0 0 0 2px var(--card); padding: 0; transition: transform var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease); }
+.accents .sw:hover { transform: scale(1.08); }
+.accents .sw.on { border-color: var(--text); }
+.accents .sw.own { width: auto; padding: 0 12px; border-radius: 999px; background: var(--field); box-shadow: none; border: 1px solid var(--line2); color: var(--text-2); font-size: 12px; }
+.accents .sw.own.on { border: 2px solid var(--text); color: var(--text); }
+.site { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line2); border-radius: 12px; background: var(--surface-high, var(--card)); }
+.site-top { display: flex; gap: 8px; align-items: center; }
+.site-top input { font-weight: 500; }
+.site-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+.site-grid label { display: flex; flex-direction: column; gap: 4px; margin: 0; }
+.site-grid label.wide { grid-column: 1 / -1; }
+.site-grid .pick { align-items: center; }

@@ -3,7 +3,8 @@
   import Icon from "$lib/Icon.svelte";
   import { api, inTauri, type RemoteInfo, type Settings } from "$lib/api";
   import { open as pickFolder, save as pickSave } from "@tauri-apps/plugin-dialog";
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
+  import { ACCENTS, applyTheme } from "$lib/theme/apply";
 
   let {
     onclose,
@@ -118,7 +119,9 @@
         seed_minutes: Number(draft.seed_minutes),
         rss_minutes: Number(draft.rss_minutes),
       });
-      onsaved(await api.settings());
+      const now = await api.settings();
+      saved = { theme: now.theme, accent: now.accent };
+      onsaved(now);
       onclose();
       say("Settings saved");
     } catch (e) {
@@ -172,7 +175,7 @@
   }
 
   const SET_TABS: [string, string][] = [
-    ["general", "General"], ["after", "After download"], ["network", "Network"], ["schedule", "Schedule"],
+    ["general", "General"], ["after", "After download"], ["network", "Network"], ["sites", "Sites"], ["schedule", "Schedule"],
     ["torrents", "Torrents & RSS"], ["rules", "Rules"], ["accounts", "Accounts"], ["remote", "Phone"], ["app", "App"],
   ];
 
@@ -220,6 +223,17 @@
     }
   }
 
+  async function doDiagnostics() {
+    const path = await pickSave({ title: "Save diagnostics", defaultPath: "ultimate-download-manager-diagnostics.zip", filters: [{ name: "Zip", extensions: ["zip"] }] });
+    if (!path) return;
+    try {
+      const n = await api.exportDiagnostics(path);
+      say(`Diagnostics saved (${n} files)`);
+    } catch (e) {
+      say(String(e), true);
+    }
+  }
+
   async function doImport() {
     const path = await pickFile("Backup", ["json"]);
     if (!path) return;
@@ -233,6 +247,18 @@
     }
   }
 
+  // The theme and accent show at once while choosing; closing without saving puts the saved ones
+  // back.
+  let saved: { theme: string; accent: string } | null = null;
+  $effect(() => {
+    if (!draft) return;
+    saved ??= { theme: draft.theme, accent: draft.accent };
+    applyTheme(draft.theme, draft.accent);
+  });
+  onDestroy(() => {
+    if (saved) applyTheme(saved.theme, saved.accent);
+  });
+
   onMount(async () => {
     if (!inTauri) {
       // The browser preview: the defaults, to see the dialog.
@@ -244,8 +270,8 @@
         slow_to: "18:00", slow_limit_kib: 1024, remote_on: false, remote_port: 8463, update_repo: "", check_updates: true,
         torrent_port: 0, torrent_dht: true, torrent_upnp: true, torrent_down_kib: 0, torrent_up_kib: 0, seed_ratio: 0, seed_minutes: 0,
         torrent_blocklist: "", feeds: [], rss_minutes: 30, proxy: "", reconnect_command: "", archive_passwords: [], rules: [],
-        theme: "dock", autostart: false, sound: false, ask_where: true, ask_skip_types: [], last_dirs: {}, layout: "split",
-        handle_torrents: false, txt_menu: true, hotkey: "CommandOrControl+Alt+D", complete_window: true, complete_min_mb: 50,
+        theme: "dock", accent: "", float_window: false, tray_speed: true, keep_awake: true, autostart: false, sound: false, ask_where: true, ask_skip_types: [], last_dirs: {}, fav_dirs: [], recent_dirs: [], layout: "split",
+        handle_torrents: false, txt_menu: true, hotkey: "CommandOrControl+Alt+D", complete_window: true, complete_min_mb: 50, app_after_done: "tray", window_after_done: "show",
         asked_torrents: true, site_limits: [], queues: [{ id: "night", name: "Tonight", parallel: 2, paused: false, from: "01:00", to: "07:00" }], main_paused: false, auto_convert: [], forget_after_days: 0,
       } as Settings;
       return;
@@ -301,9 +327,33 @@
           <label class="check"><input type="checkbox" bind:checked={draft.sound} /> Play a sound when a download finishes</label>
           <label class="check"><input type="checkbox" bind:checked={draft.sort_by_type} /> Sort downloads into folders by type (Video, Music, Documents…)</label>
           <label class="check"><input type="checkbox" bind:checked={draft.watch_clipboard} /> Offer links I copy anywhere</label>
+          <label class="check"><input type="checkbox" bind:checked={draft.keep_awake} /> Keep the computer awake while something downloads</label>
           <div class="pick">
-            <label class="check"><input type="checkbox" bind:checked={draft.complete_window} /> Show the Download complete window for downloads of at least</label>
-            <input class="narrow" type="number" min="0" bind:value={draft.complete_min_mb} disabled={!draft.complete_window} aria-label="Size in MB" /><span class="muted">MB</span>
+            <label class="check"><input type="checkbox" bind:checked={draft.complete_window} disabled={draft.window_after_done === "close"} /> Show the Download complete window for downloads of at least</label>
+            <input class="narrow" type="number" min="0" bind:value={draft.complete_min_mb} disabled={!draft.complete_window || draft.window_after_done === "close"} aria-label="Size in MB" /><span class="muted">MB</span>
+          </div>
+          <h3>When a download finishes</h3>
+          <div class="done-opts" role="radiogroup" aria-label="What the app does when a download finishes">
+            <span class="done-head">The app</span>
+            <label class="opt" class:on={draft.app_after_done === "tray"}>
+              <input type="radio" name="app-done" value="tray" bind:group={draft.app_after_done} />
+              <span><b>Minimize to the notification area</b><small>The main window hides; the app keeps running beside the clock, ready for the browser's next download.</small></span>
+            </label>
+            <label class="opt" class:on={draft.app_after_done === "exit"}>
+              <input type="radio" name="app-done" value="exit" bind:group={draft.app_after_done} />
+              <span><b>Close the app</b><small>Once nothing is downloading, queued, unpacking or seeding, and no download window is open. The browser starts it again for the next download.</small></span>
+            </label>
+          </div>
+          <div class="done-opts" role="radiogroup" aria-label="What a download's window does when its download finishes">
+            <span class="done-head">The download's window</span>
+            <label class="opt" class:on={draft.window_after_done === "show"}>
+              <input type="radio" name="win-done" value="show" bind:group={draft.window_after_done} />
+              <span><b>Show the file</b><small>The window says Download complete, with Open and Open folder.</small></span>
+            </label>
+            <label class="opt" class:on={draft.window_after_done === "close"}>
+              <input type="radio" name="win-done" value="close" bind:group={draft.window_after_done} />
+              <span><b>Close the window</b><small>It closes by itself as soon as the file is saved, and no Download complete window opens.</small></span>
+            </label>
           </div>
           <div class="grid2">
             <div><label for="hk">Shortcut to download the link I copied, from any program</label><input id="hk" bind:value={draft.hotkey} placeholder="CommandOrControl+Alt+D (empty: off)" spellcheck="false" /></div>
@@ -346,20 +396,32 @@
           {:else if proxyKind(draft.proxy) === "pac"}
             <input value={draft.proxy.slice(4)} oninput={(e) => draft && (draft.proxy = `pac:${e.currentTarget.value}`)} placeholder="http://wpad/wpad.dat" spellcheck="false" aria-label="Script address" />
           {/if}
-          <h3>Per-site speed limits</h3>
-          <p class="note">Each download from these sites goes at most this fast (a download's own limit wins).</p>
-          {#each draft.site_limits as sl, i (i)}
-            <div class="pick">
-              <input bind:value={sl.host} placeholder="example.com" spellcheck="false" aria-label="Site" />
-              <input class="narrow" type="number" min="0" bind:value={sl.kib} aria-label="KB/s" /><span class="muted">KB/s</span>
-              <button class="ghost sm danger" onclick={() => draft && (draft.site_limits = draft.site_limits.filter((_, k) => k !== i))} aria-label="Remove"><Icon name="trash" size={13} /></button>
-            </div>
-          {/each}
-          <button class="ghost" onclick={() => draft && (draft.site_limits = [...draft.site_limits, { host: "", kib: 1024 }])}><Icon name="plus" size={15} />Add a site</button>
+          <p class="note">Per-site speed limits, connections, User-Agents and folders are under Sites.</p>
           <h3>Reconnect</h3>
           <label for="rc">When a file host says to wait (its limit for your address), run this command</label>
           <input id="rc" bind:value={draft.reconnect_command} placeholder={'"C:\\Program Files (x86)\\ExpressVPN\\services\\ExpressVPN.CLI.exe" connect smart'} spellcheck="false" />
           <p class="note">For example your VPN's command line to switch server. It runs at most once a minute; the download tries again after the host's wait.</p>
+        {:else if setTab === "sites"}
+          <p class="note">Rules for one site, in one place. Each applies to the site and its subdomains (example.com covers www. and cdn.); the first that matches wins. Empty fields keep the usual setting.</p>
+          {#each draft.site_limits as sl, i (i)}
+            <div class="site">
+              <div class="site-top">
+                <input bind:value={sl.host} placeholder="example.com" spellcheck="false" aria-label="Site" />
+                <button class="ghost sm danger" onclick={() => draft && (draft.site_limits = draft.site_limits.filter((_, k) => k !== i))} aria-label="Remove {sl.host || 'this site'}"><Icon name="trash" size={13} /></button>
+              </div>
+              <div class="site-grid">
+                <label>Speed limit, KB/s (0: none)<input type="number" min="0" bind:value={sl.kib} /></label>
+                <label>Connections (0: usual)<input type="number" min="0" max="32" bind:value={sl.connections} /></label>
+                <label class="wide">Folder (empty: usual; a name alone is inside the download folder)
+                  <span class="pick"><input bind:value={sl.folder} placeholder="Same as other downloads" spellcheck="false" />
+                    <button class="ghost sm" onclick={async () => { const p = await browse(sl.folder); if (p) sl.folder = p; }} aria-label="Choose a folder"><Icon name="folder" size={13} /></button></span>
+                </label>
+                <label class="wide">User-Agent (empty: the browser's)<input bind:value={sl.user_agent} placeholder="Mozilla/5.0 …" spellcheck="false" /></label>
+              </div>
+            </div>
+          {/each}
+          <button class="ghost" onclick={() => draft && (draft.site_limits = [...draft.site_limits, { host: "", kib: 0, connections: 0, user_agent: "", folder: "" }])}><Icon name="plus" size={15} />Add a site</button>
+          <p class="note">Sites whose downloads stay in the browser, and sites without the video button, are set in the browser extension's options.</p>
         {:else if setTab === "schedule"}
           <label class="check"><input type="checkbox" bind:checked={draft.schedule_enabled} /> Download only between these hours</label>
           {#if draft.schedule_enabled}
@@ -504,11 +566,22 @@
         {:else if setTab === "app"}
           <label for="th">Theme</label>
           <select id="th" bind:value={draft.theme}><option value="dock">Dock (graphite and amber)</option><option value="dark">Obsidian (black)</option><option value="light">Light</option><option value="system">Follow Windows (Obsidian or Light)</option></select>
+          <span class="acc-head">Accent colour <span class="muted small">progress, the selection, the speed line</span></span>
+          <div class="accents" role="radiogroup" aria-label="Accent colour">
+            <button class="sw own" class:on={!draft.accent} role="radio" aria-checked={!draft.accent} title="The theme's own" aria-label="The theme's own"
+              onclick={() => draft && (draft.accent = "")}><span>Auto</span></button>
+            {#each ACCENTS as a (a.id)}
+              <button class="sw" class:on={draft.accent === a.id} role="radio" aria-checked={draft.accent === a.id} title={a.name} aria-label={a.name}
+                style="--sw:{a.color}" onclick={() => draft && (draft.accent = a.id)}></button>
+            {/each}
+          </div>
           <label for="lay">Main window layout</label>
           <select id="lay" bind:value={draft.layout}><option value="split">List and detail (larger)</option><option value="table">Table (compact)</option></select>
           <label class="check"><input type="checkbox" bind:checked={draft.autostart} /> Start with Windows (in the notification area)</label>
           <label class="check"><input type="checkbox" bind:checked={draft.txt_menu} /> "Download links with Ultimate Download Manager" when I right-click a text file</label>
           <label class="check"><input type="checkbox" bind:checked={draft.close_to_tray} /> Keep running in the notification area when the window is closed</label>
+          <label class="check"><input type="checkbox" bind:checked={draft.float_window} /> Floating window: a small bubble on top of other windows with the speed and what is downloading (drop links on it)</label>
+          <label class="check"><input type="checkbox" bind:checked={draft.tray_speed} /> Show the speed on the notification-area icon</label>
           <h3>Updates</h3>
           <label for="urepo">Releases repository on GitHub (public, holds only releases)</label>
           <input id="urepo" bind:value={draft.update_repo} placeholder="yourname/ultimate-download-manager-releases" spellcheck="false" />
@@ -525,7 +598,11 @@
           </div>
           <h3>Crash reports</h3>
           <p class="note">If the app ever closes unexpectedly, a report is saved on this computer. Nothing is sent anywhere</p>
-          <button class="ghost" onclick={() => api.openCrashReports().catch((e) => say(String(e), true))}><Icon name="folder" size={15} />Open crash reports</button>
+          <div class="pick">
+            <button class="ghost" onclick={() => api.openCrashReports().catch((e) => say(String(e), true))}><Icon name="folder" size={15} />Open crash reports</button>
+            <button class="ghost" onclick={doDiagnostics}><Icon name="down" size={15} />Export diagnostics…</button>
+          </div>
+          <p class="note">Diagnostics: the logs, crash reports and settings in one .zip to attach to a bug report. Your Windows user name, passwords and logins are taken out; the logs still name the sites you downloaded from.</p>
         {/if}
       </div>
     </div>

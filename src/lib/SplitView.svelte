@@ -9,6 +9,7 @@
   import { api, inTauri, type Details, type Row } from "$lib/api";
   import type { IconName } from "$lib/icons";
   import * as fmt from "$lib/format";
+  import { fresh } from "$lib/fresh";
 
   type Acts = {
     run: (p: Promise<unknown>) => void;
@@ -77,7 +78,12 @@
   // ---- Dock theme: the manifest strip (each part's progress) under arriving downloads, and the
   // chosen download's pieces filling in. Real part data from the engine; the demo makes some up.
   const STATUS_DOCK: Record<string, string> = { downloading: "Arriving", queued: "Up next", paused: "Stopped", failed: "Failed", done: "Delivered" };
-  const statusText = (r: Row) => (dock && !needsYou(r) && !needsCheck(r) ? STATUS_DOCK[r.state] : statusOf(r));
+  const statusText = (r: Row) => (r.missing ? "File missing" : dock && !needsYou(r) && !needsCheck(r) ? STATUS_DOCK[r.state] : statusOf(r));
+  // A finished file dragged out of the list (into Explorer, a chat, an email): Windows' own drag.
+  function dragOut(r: Row, e: DragEvent) {
+    e.preventDefault();
+    if (inTauri) acts.run(api.dragOut(r.id));
+  }
   const CELLS = 512;
 
   /** Per-part fractions (0..1): a file's parts, or a torrent's pieces in 8 groups. */
@@ -190,6 +196,7 @@
       <div
         id="row-{r.id}"
         class="card {r.state}"
+        class:fresh={fresh(r.id)}
         class:sel={selected.has(r.id)}
         role="option"
         aria-selected={selected.has(r.id)}
@@ -197,10 +204,13 @@
         onclick={(e) => onselect(r, e)}
         oncontextmenu={(e) => oncontext(r, e)}
         onkeydown={() => {}}
-        ondblclick={() => (r.state === "done" ? acts.run(api.open(r.id)) : acts.run(api.showProgress(r.id)))}>
-        <span class="ic"><Icon name={ICONS[r.category] ?? "file"} size={17} /></span>
+        draggable={r.state === "done" && !r.missing}
+        ondragstart={(e) => dragOut(r, e)}
+        title={r.state === "done" && !r.missing ? "Drag the file anywhere: a folder, a chat, an email" : undefined}
+        ondblclick={() => (r.state === "done" ? (r.missing ? acts.run(api.redownload([r.id])) : acts.run(api.open(r.id))) : acts.run(api.showProgress(r.id)))}>
+        <span class="ic" class:gone={r.missing}><Icon name={r.missing ? "missing" : (ICONS[r.category] ?? "file")} size={17} /></span>
         <div class="body">
-          <div class="l1"><b title={r.display}>{r.display}</b><span class="st {r.state}" class:you={needsYou(r) || needsCheck(r)}>{statusText(r)}</span></div>
+          <div class="l1"><b title={r.display}>{r.display}</b><span class="st {r.state}" class:missing={r.missing} class:you={needsYou(r) || needsCheck(r)}>{statusText(r)}</span></div>
           {#if dock && r.state === "downloading" && strips[r.id]?.length}
             <div class="strip" aria-hidden="true">{#each strips[r.id] as f, i (i)}<i style="--f:{(f * 100).toFixed(1)}%"></i>{/each}</div>
           {:else if r.state !== "done"}
@@ -230,13 +240,15 @@
         <span class="ic big"><Icon name={ICONS[r.category] ?? "file"} size={22} /></span>
         <div class="dt">
           <b title={r.display}>{r.display}</b>
-          <span class="st {r.state}" class:you={needsYou(r) || needsCheck(r)}>{statusText(r)}</span>
+          <span class="st {r.state}" class:missing={r.missing} class:you={needsYou(r) || needsCheck(r)}>{statusText(r)}</span>
         </div>
         <div class="dacts">
           {#if r.state === "downloading" || r.state === "queued"}
             <button class="btn" onclick={() => acts.run(api.pause([r.id]))}><Icon name="pause" size={16} />Pause</button>
           {:else if r.state === "paused" || r.state === "failed"}
             <button class="btn" onclick={() => acts.run(api.resume([r.id]))}><Icon name={r.state === "failed" ? "retry" : "play"} size={16} />{(r.state === "failed" ? "Retry" : "Resume")}</button>
+          {:else if r.missing}
+            <button class="btn primary" onclick={() => acts.run(api.redownload([r.id]))} title="The file was moved or deleted since it was saved"><Icon name="retry" size={16} />Download again</button>
           {:else}
             <button class="btn primary" onclick={() => acts.run(api.open(r.id))}><Icon name="open" size={16} />Open</button>
           {/if}
@@ -341,7 +353,8 @@
   .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
   .muted { color: var(--muted); }
 
-  .list { overflow: auto; padding: 12px 8px; display: flex; flex-direction: column; gap: 4px; border-right: 1px solid var(--line); }
+  .list { overflow: auto; padding: 12px 8px; display: flex; flex-direction: column; gap: 4px; border-right: 1px solid var(--line); background: var(--surface); }
+  .card.fresh { animation: udm-row-in var(--t-enter) var(--ease-enter) both; }
   /* Off-screen cards aren't drawn (thousands stay smooth). */
   .card { content-visibility: auto; contain-intrinsic-size: auto 84px; }
   .card { display: flex; gap: 12px; padding: 12px; border-radius: 12px; border: 1px solid transparent; cursor: default; transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease); }
@@ -357,13 +370,22 @@
   .card.failed .l2 { color: var(--down); font-family: var(--font); }
   .st { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; flex: none; }
   .st::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: 0.8; }
-  .st.downloading { color: var(--up); }
-  .st.downloading::before { box-shadow: 0 0 0 3px var(--up-soft); opacity: 1; }
-  .st.failed, .st.you { color: var(--down); }
+  /* Each state its colour: arriving (the accent), waiting (blue), stopped (grey), failed (red),
+     done (green); the dot, the words and the bar agree. */
+  .st.downloading { color: var(--st-active); }
+  .st.downloading::before { box-shadow: 0 0 0 3px var(--bar-soft); opacity: 1; }
+  .st.queued { color: var(--st-wait); }
+  .st.paused { color: var(--st-paused); }
+  .st.done { color: var(--st-done); }
+  .st.failed, .st.you { color: var(--st-fail); }
+  .st.missing { color: var(--st-paused); }
+  .ic.gone { color: var(--muted); border-style: dashed; }
+  .card[draggable="true"] { cursor: grab; }
   .pbar { height: 6px; border-radius: 3px; background: var(--line2); overflow: hidden; }
   .pbar i, .bar i { display: block; height: 100%; background: var(--bar); border-radius: 3px; transition: width 450ms linear; }
-  .card.paused .pbar i, .card.queued .pbar i { background: var(--muted); }
-  .card.failed .pbar i { background: var(--down); }
+  .card.paused .pbar i { background: var(--st-paused); }
+  .card.queued .pbar i { background: var(--st-wait); }
+  .card.failed .pbar i { background: var(--st-fail); }
   .indet { opacity: 0.45; animation: pulse 1.2s ease-in-out infinite; }
   .none { margin: 40px auto; display: flex; flex-direction: column; align-items: center; gap: 8px; color: var(--muted); text-align: center; font-size: 14px; }
   .none b { color: var(--text); font-size: 15px; }
@@ -385,8 +407,8 @@
   .bigbar { display: flex; align-items: center; gap: 14px; }
   .bar { flex: 1; height: 14px; border-radius: 7px; background: var(--line2); overflow: hidden; }
   .bar i { border-radius: 7px; }
-  .bar i.muted { background: var(--muted); }
-  .bar i.failed { background: var(--down); }
+  .bar i.muted { background: var(--st-paused); }
+  .bar i.failed { background: var(--st-fail); }
   .bigbar b { width: 70px; text-align: right; font-size: 16px; }
   .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px 24px; padding: 16px 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
   .stats div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }

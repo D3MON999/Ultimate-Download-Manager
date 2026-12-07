@@ -19,9 +19,27 @@
   --focus: #fff;
   --field: #000;         /* inputs */
   --sel: #171717;        /* the selected row */
-  --bar: var(--up);      /* progress fills, the speed line */
-  --bar-soft: var(--up-soft);
-  --sel-edge: transparent; /* the selected row's inner edge (Dock: amber) */
+  /* The accent: one colour for what is arriving (progress, the selection, the speed line),
+     the theme's own unless one is chosen in Settings (theme/apply.ts sets --accent then). */
+  --accent: #2ebd85;
+  --bar: var(--accent);  /* progress fills, the speed line */
+  --bar-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --sel-edge: transparent; /* the selected row's inner edge (Dock: the accent) */
+  --lamp: var(--accent);
+
+  /* Surfaces in layers, each a shade of the same tone with a touch of the accent: the side
+     menu lowest, the list on the page, cards raised. Fewer lines needed to tell them apart. */
+  --tint: 0%;
+  --surface-low: color-mix(in oklab, var(--accent) var(--tint), #000);
+  --surface: var(--bg);
+  --surface-high: var(--card);
+
+  /* What each state looks like: the dot, the words, the bar. */
+  --st-active: var(--bar);
+  --st-wait: #5b9cf6;
+  --st-paused: var(--muted);
+  --st-fail: var(--down);
+  --st-done: var(--up);
   color-scheme: dark;
 
   --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -44,6 +62,12 @@
   --t-fast: 150ms;
   --t-base: 220ms;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  /* Things arrive a little slower than they leave: windows and dialogs rise in and settle on a
+     soft spring, and go quickly. */
+  --t-enter: 340ms;
+  --t-leave: 170ms;
+  --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-leave: cubic-bezier(0.4, 0, 1, 1);
 }
 
 /* Light: the same layout, ink on paper. Green and red stay the only colours. */
@@ -67,6 +91,9 @@
   --focus: #111113;
   --field: #ffffff;
   --sel: #e9e9ec;
+  --accent: #128a5c;
+  --st-wait: #2f6fd6;
+  --surface-low: color-mix(in oklab, var(--accent) 3%, #eeeef0);
   color-scheme: light;
 }
 
@@ -92,11 +119,13 @@
   --focus: #ededed;
   --field: #0f0f10;
   --sel: #232325;
-  --bar: #f0a63c;
-  --bar-soft: rgba(240, 166, 60, 0.14);
-  --sel-edge: #f0a63c;
-  --lamp: #f0a63c;
+  --accent: #f0a63c;
+  --sel-edge: var(--accent);
   --deep: #0f0f10;
+  --st-wait: #6aa6f8;
+  --surface-low: color-mix(in oklab, var(--accent) 2%, #101011);
+  --bg: color-mix(in oklab, var(--accent) 1.5%, #141415);
+  --card: color-mix(in oklab, var(--accent) 2.5%, #19191b);
   color-scheme: dark;
 
   --font: "Geist Variable", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -139,3 +168,19 @@ input { font: inherit; color: inherit; user-select: text; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
 }
+
+/* Windows and dialogs rise in and settle; reduced motion (above) turns it off. */
+@keyframes udm-rise-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes udm-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+/* A row that just arrived in a list slides in. */
+@keyframes udm-row-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+.udm-enter { animation: udm-rise-in var(--t-enter) var(--ease-enter) both; }

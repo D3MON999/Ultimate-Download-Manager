@@ -34,7 +34,10 @@ The installer is written to `target\release\bundle\nsis`.
 ```powershell
 cargo test --workspace
 npx svelte-check
+node --test "tests/*.test.mjs"
 ```
+
+The last runs the extension's stream choice and the video window's quality choice with Node alone.
 
 Some tests run small servers on 127.0.0.1. Security software that filters local traffic can make those fail on its own.
 

@@ -11,6 +11,10 @@
 // (the rules, the status, the pause) is kept in storage, not in memory.
 
 const ext = globalThis.browser ?? globalThis.chrome;
+// Which stream is the video asked for (pick.js): Firefox loads it before this file
+// (manifest.firefox.json), a Chromium service worker here.
+if (!globalThis.udmPick && typeof importScripts === "function") importScripts("pick.js");
+const pick = globalThis.udmPick;
 const HOST = "com.ultimatedownloadmanager.host";
 const VERSION = ext.runtime.getManifest().version;
 const HELP = (globalThis.browser ?? globalThis.chrome).runtime.getURL("help.html");
@@ -481,8 +485,8 @@ const bypass = new Map();
 // What the tab's pages loaded that can be downloaded, per tab, in the order seen: streams'
 // manifests (HLS .m3u8, DASH .mpd; a master playlist comes before its variants) and plain video
 // and sound files (a <video>'s or <audio>'s own file, or a large whole file a player fetched). The
-// popup lists them (`mediaList`); the download button over a video sends the stream its frame
-// loaded first (`streamOf`): a player that plays from a blob: has no address of its own, and
+// popup lists them (`mediaList`); the download button over a video sends the stream of the player
+// it is over (`streamOf`, pick.js): a player that plays from a blob: has no address of its own, and
 // yt-dlp reads the manifest (qualities, separate audio). Segments and byte ranges are pieces of a
 // stream, never listed. Bounded: MEDIA_MAX per tab, MEDIA_TABS tabs; forgotten when the tab goes
 // to another page or closes.
@@ -565,14 +569,20 @@ function folderOf(url) {
 function noteMedia(d, found) {
   const tab = media.get(d.tabId) || { page: null, items: [] };
   const old = tab.items.find((it) => it.url === d.url);
+  const at = d.timeStamp || Date.now();
   if (old) {
     if (found.size && !old.size) old.size = found.size;
+    // Loaded again (a live playlist's reload, a player starting over): touched now.
+    old.last = at;
+    keepMedia();
     return;
   }
   // A file in a stream's own folder is one of its pieces (a DASH init segment, a fragment).
   const inStream = (it) => isStream(it) && folderOf(it.url) && d.url.startsWith(folderOf(it.url));
   if (!isStream(found) && tab.items.some(inStream)) return;
-  tab.items.push({ url: d.url, kind: found.kind, frameId: d.frameId || 0, mime: found.mime, size: found.size });
+  // `at`: when it was first loaded, `last`: last loaded again, `active`: its pieces last
+  // arrived (noteActivity): what pick.js scores a stream by.
+  tab.items.push({ url: d.url, kind: found.kind, frameId: d.frameId || 0, mime: found.mime, size: found.size, at, last: at });
   // Over the cap: the oldest go, but each frame's first stream stays (the button sends it).
   while (tab.items.length > MEDIA_MAX) {
     const firsts = new Set();
@@ -598,7 +608,7 @@ function noteMaybe(d, found) {
   const tab = media.get(d.tabId) || { page: null, items: [] };
   if (tab.items.some((it) => it.url === d.url)) return;
   tab.maybe = (tab.maybe || []).filter((m) => m.url !== d.url);
-  tab.maybe.push({ url: d.url, frameId: d.frameId || 0, mime: found.mime });
+  tab.maybe.push({ url: d.url, frameId: d.frameId || 0, mime: found.mime, at: d.timeStamp || Date.now() });
   if (tab.maybe.length > MAYBE_MAX) tab.maybe.splice(0, tab.maybe.length - MAYBE_MAX);
   if (!media.has(d.tabId)) {
     media.set(d.tabId, tab);
@@ -660,7 +670,7 @@ function sniffTab(tabId, frames) {
     // The tab went to another page meanwhile: its old page's answers don't count.
     if (media.get(tabId) !== tab) return;
     asked.forEach((m, i) => {
-      if (kinds[i]) noteMedia({ tabId, url: m.url, frameId: m.frameId }, { kind: kinds[i], mime: m.mime, size: 0 });
+      if (kinds[i]) noteMedia({ tabId, url: m.url, frameId: m.frameId, timeStamp: m.at }, { kind: kinds[i], mime: m.mime, size: 0 });
     });
     keepMedia();
   };
@@ -675,14 +685,19 @@ if (ext.webRequest && ext.webRequest.onResponseStarted) {
     (d) => {
       if (d.type === "main_frame" || d.type === "sub_frame") {
         const type = (d.responseHeaders || []).find((h) => h.name.toLowerCase() === "content-type");
-        if (d.statusCode === 200 && type && /^\s*(text\/html|application\/xhtml)/i.test(type.value || "")) {
+        const html = Boolean(type && /^\s*(text\/html|application\/xhtml)/i.test(type.value || ""));
+        if (d.statusCode === 200 && html) {
           forget(loadedPages, 120000);
           loadedPages.set(d.url, { at: Date.now() });
         }
+        // A new document in the tab or a frame (a reload too): what its last one loaded goes.
+        // (Not a page being prerendered behind the one shown: that one's streams stay.)
+        if (html && d.statusCode >= 200 && d.statusCode < 300 && d.tabId >= 0 && d.documentLifecycle !== "prerender") mediaBack.then(() => newDocument(d));
         return;
       }
       const found = mediaKind(d);
       if (found) mediaBack.then(() => (found.kind === "maybe" ? noteMaybe(d, found) : noteMedia(d, found)));
+      else mediaBack.then(() => noteActivity(d));
     },
     { urls: ["<all_urls>"], types: ["main_frame", "sub_frame", "xmlhttprequest", "media", "other"] },
     ["responseHeaders"],
@@ -690,16 +705,61 @@ if (ext.webRequest && ext.webRequest.onResponseStarted) {
 }
 ext.tabs.onRemoved.addListener((id) => mediaBack.then(() => media.delete(id) && keepMedia()));
 // Another page in the tab: what the last one loaded goes (not for a move within the page, #part).
+// A page that moves in place (history.pushState) keeps its document, and the new video's
+// stream is often loaded before the browser says the address changed: what was loaded in the
+// last moments stays, older streams go.
+const MOVE_KEEP_MS = 4000;
 ext.tabs.onUpdated.addListener((id, change) => {
   if (!change.url) return;
   mediaBack.then(() => {
     const page = change.url.split("#")[0];
     const tab = media.get(id);
     if (tab && tab.page === page) return;
-    media.set(id, { page, items: [] });
+    const since = Date.now() - MOVE_KEEP_MS;
+    const recent = (x) => (x.last || x.at || 0) >= since;
+    media.set(id, { page, items: tab ? tab.items.filter(recent) : [], maybe: tab ? (tab.maybe || []).filter(recent) : [] });
     keepMedia();
   });
 });
+
+// A document loaded in a tab (its page, frame 0, or one of its frames): the streams its last
+// document loaded go, so a reload starts clean. They were kept before, and the button sent the
+// old page's first stream: an ad's, or one whose signed address had run out.
+function newDocument(d) {
+  const tab = media.get(d.tabId);
+  if (!tab) return;
+  const frame = d.frameId || 0;
+  if (frame === 0) {
+    media.set(d.tabId, { page: d.url.split("#")[0], items: [], maybe: [] });
+  } else {
+    tab.items = tab.items.filter((it) => it.frameId !== frame);
+    tab.maybe = (tab.maybe || []).filter((m) => m.frameId !== frame);
+  }
+  keepMedia();
+}
+
+// A piece of a stream arriving (a segment, a byte range of the player's own fetch): the stream
+// whose folder it is in is the one playing now. Cheap: only tabs with streams, at most once a
+// second per stream.
+function noteActivity(d) {
+  if (d.tabId < 0 || !/^https?:/i.test(d.url)) return;
+  const tab = media.get(d.tabId);
+  if (!tab || !tab.items.length) return;
+  const at = d.timeStamp || Date.now();
+  let hit = null;
+  for (const it of tab.items) {
+    if (!isStream(it)) continue;
+    const dir = folderOf(it.url);
+    if (!dir || !d.url.startsWith(dir)) continue;
+    // The frame's own stream first, then the closest folder.
+    const better = !hit || (it.frameId === d.frameId && hit.frameId !== d.frameId) || (it.frameId === hit.frameId && dir.length > folderOf(hit.url).length);
+    if (better) hit = it;
+  }
+  if (hit && at - (hit.active || 0) > 1000) {
+    hit.active = at;
+    keepMedia();
+  }
+}
 
 // Kept in the session's storage (memory only, gone with the browser): the browser stops this
 // script when idle, and a tab's player loaded its stream long before it is asked for. Read back
@@ -727,24 +787,54 @@ const mediaBack = session
       .catch(() => {})
   : Promise.resolve();
 
-// The stream a frame's player loaded first (its master playlist), else the tab's.
-function streamOf(sender) {
-  const list = ((sender.tab && media.get(sender.tab.id)) || { items: [] }).items.filter(isStream);
-  const mine = list.find((s) => s.frameId === sender.frameId);
-  return (mine || list[0] || {}).url || "";
+// The stream of the player the person pointed at, among those its frame (else the tab) loaded:
+// pick.js scores them by `hint` (when the player last began loading, whether it plays, its
+// length) and by which one's pieces arrive now; ads and earlier videos lose.
+function streamOf(sender, hint = {}) {
+  const items = ((sender.tab && media.get(sender.tab.id)) || { items: [] }).items;
+  return pick.pickStream(items, sender.frameId || 0, hint);
 }
 
+// The longest the button waits for a player still starting (no stream for its current video
+// yet): a click just as the video began, a player that loads only once it plays.
+const STARTING_WAIT = 4000;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 // The same for a player that plays from a blob: (asked by the button over it or the right-click
-// menu), reading the tab's possible manifests when no stream is known: the frame's own
-// first, then the tab's other frames'.
-async function streamFor(sender) {
+// menu): the tab's possible manifests read when no stream is known (the frame's own first, then
+// the tab's other frames'), and a short wait when the player began loading again but its new
+// stream hasn't come yet. Lengths are read (`probe`) only when several streams compete and the
+// player's own length is known.
+async function streamFor(sender, hint = {}) {
   const tabId = sender.tab && sender.tab.id;
-  if (tabId === undefined || tabId === null) return streamOf(sender);
+  if (tabId === undefined || tabId === null) return streamOf(sender, hint);
   const frameId = sender.frameId || 0;
-  const own = () => ((media.get(tabId) || { items: [] }).items.some((it) => isStream(it) && it.frameId === frameId));
+  const items = () => (media.get(tabId) || { items: [] }).items;
+  const own = () => items().some((it) => isStream(it) && it.frameId === frameId);
   if (!own()) await sniffTab(tabId, new Set([frameId]));
-  if (!own() && !streamOf(sender)) await sniffTab(tabId, null);
-  return streamOf(sender);
+  // Only for a stream's player (blob:): a plain page waits for nothing.
+  if (hint.blob) {
+    const until = Date.now() + STARTING_WAIT;
+    while (Date.now() < until && (!own() || !pick.freshFor(items(), frameId, hint.loadedAt))) {
+      await sleep(400);
+      await sniffTab(tabId, new Set([frameId]));
+    }
+  }
+  if (!own() && !streamOf(sender, hint)) await sniffTab(tabId, null);
+  const contenders = pick.groups(items()).filter((g) => g.frameId === frameId && !g.ad);
+  if (hint.duration > 0 && contenders.length > 1) {
+    const unread = items().filter((it) => isStream(it) && it.frameId === frameId && !it.info).slice(-6);
+    await Promise.all(unread.map(async (it) => (it.info = await probe(it))));
+    keepMedia();
+  }
+  return streamOf(sender, hint);
+}
+
+// What the content script says of the player (video.js `hint`), checked: numbers and flags only.
+function hintOf(h) {
+  if (!h || typeof h !== "object") return {};
+  const n = (x) => (Number.isFinite(Number(x)) && Number(x) > 0 ? Number(x) : 0);
+  return { loadedAt: n(h.loadedAt), duration: n(h.duration), playing: Boolean(h.playing), blob: Boolean(h.blob) };
 }
 
 // ---- a stream's manifest: its qualities, length, and whether it is protected -------------------
@@ -1763,7 +1853,14 @@ ext.contextMenus.onClicked.addListener(async (info, tab) => {
     if ((url && /^(blob|mediastream):/i.test(url)) || (player && !url)) {
       const page = info.frameUrl || info.pageUrl;
       await mediaBack;
-      const src = await streamFor({ tab, frameId: info.frameId || 0 });
+      // The player right-clicked, as its frame's content script saw it (video.js).
+      let hint = {};
+      try {
+        hint = hintOf(await withTimeout(ext.tabs.sendMessage(tab.id, { type: "udm-context-video" }, { frameId: info.frameId || 0 }), 1000));
+      } catch {
+        // No content script there (a page extensions may not read): no hint.
+      }
+      const src = await streamFor({ tab, frameId: info.frameId || 0 }, hint);
       const reply = await native({
         video: true,
         explicit: true,
@@ -1967,7 +2064,7 @@ async function pageMessage(m, sender) {
   }
   if (m.type === "video" && page) {
     await mediaBack;
-    const src = typeof m.src === "string" && /^https?:/i.test(m.src) ? m.src : await streamFor(sender);
+    const src = typeof m.src === "string" && /^https?:/i.test(m.src) ? m.src : await streamFor(sender, hintOf(m.hint));
     // A playing stream or file of its own still goes as `src`, with the page for its Referer.
     const named = await videoAddress(m, page, sender);
     if (!named && !src) return { ok: false, why: "unnamed" };

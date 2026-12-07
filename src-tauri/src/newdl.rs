@@ -175,6 +175,7 @@ pub fn confirm(app: &AppHandle, m: &Arc<Manager>, token: &str, path: &str, categ
     // Remember the folder for the category, and the type to skip.
     let mut s = m.settings();
     s.last_dirs.insert(category.to_owned(), dir.to_string_lossy().into_owned());
+    s.note_dir(&dir.to_string_lossy());
     if skip_type {
         let ext = ext_of(Some(&name), &a.url);
         if !ext.is_empty() && !s.ask_skip_types.iter().any(|t| t.eq_ignore_ascii_case(&ext)) {

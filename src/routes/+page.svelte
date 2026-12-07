@@ -27,6 +27,9 @@
     const q = new URLSearchParams(location.search).get("video");
     return q ? { page: q, title: "" } : null;
   })();
+  /// … or the floating window (`?float`).
+  const floating: boolean =
+    typeof window !== "undefined" && (Boolean((window as unknown as { __UDM_FLOAT__?: boolean }).__UDM_FLOAT__) || new URLSearchParams(location.search).has("float"));
   /// … or a download's progress window (`?progress=<id>`).
   const progressId: number | null = (() => {
     if (typeof window === "undefined") return null;
@@ -42,6 +45,9 @@
   import * as fmt from "$lib/format";
   import { open as pickFolder, save as pickSave } from "@tauri-apps/plugin-dialog";
   import { onMount, tick } from "svelte";
+  import { fresh } from "$lib/fresh";
+  import SpeedPill from "$lib/SpeedPill.svelte";
+  import FloatWindow from "$lib/FloatWindow.svelte";
 
   type Cat = { id: string; label: string; icon: IconName; match: (r: Row) => boolean };
 
@@ -449,7 +455,7 @@
   // The Dock theme's names for the state categories (the rest keep theirs).
   const DOCK_LABEL: Record<string, string> = { all: "Everything", active: "Arriving", queued: "Up next", stopped: "Stopped", done: "Delivered" };
   $effect(() => {
-    dockOn = applyTheme(prefs?.theme) === "dock";
+    dockOn = applyTheme(prefs?.theme, prefs?.accent) === "dock";
   });
 
   // ---- galleries
@@ -601,7 +607,7 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if (newToken || progressId != null || videoAsk) return;
+    if (newToken || progressId != null || videoAsk || floating) return;
     const typing = (e.target as HTMLElement)?.tagName === "INPUT";
     if (e.ctrlKey && e.key.toLowerCase() === "k") {
       e.preventDefault();
@@ -671,7 +677,7 @@
       mk(5, "photos-backup.part1.rar", "archives", "paused", 2_147_483_648, 802_000_000, { queue: "night" }),
       mk(6, "setup-tool.exe", "programs", "failed", null, 0, { error: "Site check needed: the site wants a browser check first" }),
       mk(7, "podcast-episode-112.mp3", "music", "done", 88_400_000, 88_400_000, { finished_at: now - 3000 }),
-      mk(8, "wallpapers.zip", "archives", "done", 312_000_000, 312_000_000, { finished_at: now - 86400 }),
+      mk(8, "wallpapers.zip", "archives", "done", 312_000_000, 312_000_000, { finished_at: now - 86400, missing: true }),
       mk(9, "server-logs.tar.gz", "archives", "failed", 40_000_000, 12_000_000, { error: "The server closed the connection (HTTP 503) after 5 tries" }),
     ];
   }
@@ -691,8 +697,9 @@
         if (q.has("menu")) menu = { x: 700, y: 140 };
         if (q.has("clear")) clearOpen = true;
         if (q.has("settings")) settingsOpen = true;
-        if (q.get("theme") || q.get("layout") || q.has("queues"))
+        if (q.get("theme") || q.get("layout") || q.has("queues") || q.has("limit"))
           prefs = {
+            global_limit_kib: q.has("limit") ? 2048 : 0, slow_enabled: false, slow_from: "09:00", slow_to: "18:00", slow_limit_kib: 1024,
             theme: q.get("theme") ?? "dock",
             layout: q.get("layout") ?? "split",
             queues: q.has("queues") ? [{ id: "night", name: "Tonight", parallel: 2, paused: true, from: "01:00", to: "07:00" }] : [],
@@ -735,6 +742,8 @@
   <Progress id={progressId} />
 {:else if videoAsk}
   <VideoWindow page={videoAsk.page} title={videoAsk.title} />
+{:else if floating}
+  <FloatWindow />
 {:else}
 
 <div class="shell" class:dropping class:split={layout === "split"} role="application"
@@ -862,6 +871,9 @@
               <tr
                 id="row-{r.id}"
                 class="r {r.state}"
+                class:fresh={fresh(r.id)}
+                draggable={r.state === "done" && !r.missing}
+                ondragstart={(e) => { e.preventDefault(); if (inTauri) run(api.dragOut(r.id)); }}
                 class:sel={selected.has(r.id)}
                 aria-selected={selected.has(r.id)}
                 onclick={(e) => select(r, e)}
@@ -884,7 +896,7 @@
                 <td class="num mono">{r.state === "downloading" ? fmt.eta(r.eta) || "…" : ""}</td>
                 <td class="status">
                   <span class="chip {r.state}" title={r.state === "failed" ? friendlyError(r.error).title : ""}>
-                    <i aria-hidden="true"></i>{needsYou(r) ? "Needs you" : needsCheck(r) ? "Site check" : (statusLabel[r.state])}
+                    <i aria-hidden="true"></i>{r.missing ? "File missing" : needsYou(r) ? "Needs you" : needsCheck(r) ? "Site check" : (statusLabel[r.state])}
                   </span>
                 </td>
                 <td class="acts">
@@ -892,6 +904,8 @@
                     <button onclick={(e) => { e.stopPropagation(); run(api.pause([r.id])); }} aria-label="Pause {r.display}" title="Pause"><Icon name="pause" size={14} /></button>
                   {:else if r.state === "paused" || r.state === "failed"}
                     <button onclick={(e) => { e.stopPropagation(); run(api.resume([r.id])); }} aria-label="{r.state === 'failed' ? 'Retry' : 'Resume'} {r.display}" title={r.state === "failed" ? "Retry" : "Resume"}><Icon name={r.state === "failed" ? "retry" : "play"} size={14} /></button>
+                  {:else if r.missing}
+                    <button onclick={(e) => { e.stopPropagation(); run(api.redownload([r.id])); }} aria-label="Download {r.display} again" title="The file is gone: download it again"><Icon name="retry" size={14} /></button>
                   {:else}
                     <button onclick={(e) => { e.stopPropagation(); run(api.open(r.id)); }} aria-label="Open {r.display}" title="Open"><Icon name="open" size={14} /></button>
                   {/if}
@@ -921,6 +935,8 @@
               <button class="btn" onclick={() => run(api.pause([r.id]))}><Icon name="pause" size={14} />Pause</button>
             {:else if r.state === "paused" || r.state === "failed"}
               <button class="btn" onclick={() => run(api.resume([r.id]))}><Icon name={r.state === "failed" ? "retry" : "play"} size={14} />{r.state === "failed" ? "Retry" : "Resume"}</button>
+            {:else if r.missing}
+              <button class="btn primary" onclick={() => run(api.redownload([r.id]))} title="The file was moved or deleted since it was saved"><Icon name="retry" size={14} />Download again</button>
             {:else}
               <button class="btn primary" onclick={() => run(api.open(r.id))}><Icon name="open" size={14} />Open</button>
             {/if}
@@ -970,13 +986,18 @@
   <footer class="statusbar" role="status" aria-live="polite" aria-atomic="true">
     <span><i class="dot" class:on={downloading.length > 0}></i>{downloading.length} downloading</span>
     <span>{queuedCount} queued</span>
-    <span class="mono">↓ {fmt.speed(totalSpeed)}</span>
-    {#if prefs?.global_limit_kib}<span>Limit {prefs.global_limit_kib} KiB/s</span>{/if}
     <span class="grow"></span>
     {#if prefs}
       <span title="Downloads only use this network connection">{prefs.adapter ? `Network: ${prefs.adapter}` : "Any network"}</span>
       <span>{prefs.schedule_enabled ? `Download hours ${prefs.schedule_start}–${prefs.schedule_stop}` : "No schedule"}</span>
     {/if}
+    <SpeedPill speed={totalSpeed} {prefs} onsave={async (next) => {
+      try {
+        prefs = inTauri ? ((await api.saveSettings(next)) ?? next) : next;
+      } catch (e) {
+        say(String(e), true);
+      }
+    }} />
     {#if updateFound}<button class="link" onclick={openSettings}>Update {updateFound.version} ready</button>{/if}
     <span class="muted" title="This build was made {built ? new Date(built * 1000).toLocaleString() : ''}">{inTauri ? `v${version}${built ? ` · ${new Date(built * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" })} ${new Date(built * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}` : ""}` : `v${appVersion}`}</span>
   </footer>
@@ -1295,7 +1316,7 @@
   .filter .clear { border: 0; background: none; color: var(--muted); display: grid; place-items: center; padding: 2px; }
 
   /* category rail */
-  .rail { display: flex; flex-direction: column; justify-content: space-between; padding: var(--s2) 6px; border-right: 1px solid var(--line); overflow: auto; min-height: 0; }
+  .rail { display: flex; flex-direction: column; justify-content: space-between; padding: var(--s2) 6px; border-right: 1px solid var(--line); overflow: auto; min-height: 0; background: var(--surface-low); }
   .rail-group { display: flex; flex-direction: column; gap: 1px; }
   .rail-group.foot { padding-top: var(--s2); margin-top: var(--s2); border-top: 1px solid var(--line); }
   .rail-label { margin: 20px 10px 8px; font-size: 12px; color: var(--muted); }
@@ -1305,7 +1326,9 @@
   .qtoggle:hover { background: var(--card-hover); color: var(--text); }
   .cat { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); text-align: left; font-size: 12.5px; transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
   .cat span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .cat em { font: normal 11px var(--mono); color: var(--muted); }
+  /* Counts as small badges; the chosen category's in the accent. */
+  .cat em { font: normal 11px var(--mono); color: var(--text-2); min-width: 22px; padding: 1px 7px; border-radius: 999px; background: var(--line); text-align: center; transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+  .cat.on em { background: var(--bar-soft); color: var(--lamp); }
   .cat:hover { background: var(--card-hover); color: var(--text); }
   .cat.on { background: var(--card); color: var(--text); box-shadow: inset 2px 0 0 var(--text); }
 
@@ -1335,17 +1358,22 @@
   .pbar { display: inline-block; vertical-align: middle; width: calc(100% - 52px); height: 5px; border-radius: 3px; background: var(--line2); overflow: hidden; }
   .pbar i, .drawer-bar i { display: block; height: 100%; background: var(--bar); border-radius: 3px; transition: width 400ms linear; }
   .pbar.full i { background: var(--line3); }
-  .r.paused .pbar i, .r.queued .pbar i { background: var(--muted); }
-  .r.failed .pbar i { background: var(--down); }
+  .r.paused .pbar i { background: var(--st-paused); }
+  .r.queued .pbar i { background: var(--st-wait); }
+  .r.failed .pbar i { background: var(--st-fail); }
+  .r.fresh { animation: udm-row-in var(--t-enter) var(--ease-enter) both; }
   .pbar i.indet, .drawer-bar i.indet { opacity: 0.45; animation: pulse 1.2s ease-in-out infinite; }
   .pct { display: inline-block; width: 46px; text-align: right; vertical-align: middle; font-size: 11.5px; color: var(--muted); }
   .chip { display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0; border: 0 !important; border-radius: 0; border-color: var(--line2); font-size: 11.5px; color: var(--text-2); }
   .chip i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
-  .chip.downloading { color: var(--up); border-color: color-mix(in srgb, var(--up) 35%, transparent); }
-  .chip.downloading i { background: var(--bar); }
-  .chip.failed { color: var(--down); border-color: color-mix(in srgb, var(--down) 40%, transparent); }
-  .chip.failed i { background: var(--down); }
-  .chip.done i { background: var(--text-2); }
+  .chip.downloading { color: var(--st-active); }
+  .chip.downloading i { background: var(--st-active); }
+  .chip.queued { color: var(--st-wait); }
+  .chip.queued i { background: var(--st-wait); }
+  .chip.paused i { background: var(--st-paused); }
+  .chip.failed { color: var(--st-fail); }
+  .chip.failed i { background: var(--st-fail); }
+  .chip.done i { background: var(--st-done); }
   .grid td.acts { text-align: right; padding: 0 8px; text-overflow: clip; }
   .acts button { width: 26px; height: 26px; display: inline-grid; place-items: center; border: 0; border-radius: 6px; background: transparent; color: var(--muted); opacity: 0; transition: opacity var(--t-fast) var(--ease); }
   .r:hover .acts button, .r.sel .acts button, .acts button:focus-visible { opacity: 1; }
@@ -1404,7 +1432,7 @@
   .ask-bar { position: fixed; left: 50%; bottom: 46px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 12px; max-width: min(760px, calc(100vw - 32px)); padding: 10px 12px 10px 16px; border: 1px solid var(--line3); border-radius: 12px; background: var(--card); box-shadow: 0 12px 34px rgba(0, 0, 0, 0.4); font-size: 13.5px; color: var(--text-2); }
   .ask-bar span { flex: 1; }
   .grid tr.spacer td { padding: 0; border: 0; height: inherit; }
-  .statusbar { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--s4); padding: 0 var(--s4); border-top: 1px solid var(--line); background: var(--card); color: var(--text-2); font-size: 11.5px; white-space: nowrap; overflow: hidden; }
+  .statusbar { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--s4); padding: 0 var(--s4); border-top: 1px solid var(--line); background: var(--card); color: var(--text-2); font-size: 11.5px; white-space: nowrap; overflow: visible; position: relative; z-index: 5; }
   .statusbar span { display: inline-flex; align-items: center; gap: 6px; }
   .statusbar .grow { flex: 1; }
   .statusbar .link { border: 0; background: none; padding: 0; color: var(--up); font-size: 11.5px; text-decoration: underline; }

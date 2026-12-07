@@ -108,6 +108,11 @@ pub struct Tick {
     pub conns: u32,
 }
 
+/// A finished download whose file (or a torrent's folder) is gone from where it was saved.
+fn file_missing(item: &Item) -> bool {
+    item.state == State::Done && item.file.as_deref().is_some_and(|f| !Path::new(f).exists())
+}
+
 /// One row of the list, as the UI shows it.
 #[derive(Clone, Debug, Serialize)]
 pub struct RowView {
@@ -117,10 +122,12 @@ pub struct RowView {
     pub speed: u64,
     pub eta: Option<u64>,
     pub conns: u32,
+    /// Finished, but its file is no longer where it was saved (moved or deleted since).
+    pub missing: bool,
 }
 
 pub struct Manager {
-    app: AppHandle,
+    pub app: AppHandle,
     store: Mutex<Store>,
     settings: Mutex<Settings>,
     settings_path: PathBuf,
@@ -254,6 +261,8 @@ impl Manager {
         crate::autostart::apply(new.autostart);
         crate::winint::apply(new.handle_torrents, new.txt_menu);
         crate::hotkey::apply(&self.app, &new.hotkey);
+        crate::float::apply(&self.app, new.float_window);
+        crate::tray_float(new.float_window);
         self.pump();
         Ok(new)
     }
@@ -284,7 +293,8 @@ impl Manager {
         }
         let display = item.display_name();
         let eta = eta(item.size, item.done, l.speed);
-        Ok(RowView { item, display, speed: l.speed as u64, eta, conns: l.conns })
+        let missing = file_missing(&item);
+        Ok(RowView { item, display, speed: l.speed as u64, eta, conns: l.conns, missing })
     }
 
     pub fn list(&self) -> Res<Vec<RowView>> {
@@ -309,7 +319,8 @@ impl Manager {
                 }
                 let display = item.display_name();
                 let eta = eta(item.size, item.done, l.speed);
-                RowView { item, display, speed: l.speed as u64, eta, conns: l.conns }
+                let missing = file_missing(&item);
+                RowView { item, display, speed: l.speed as u64, eta, conns: l.conns, missing }
             })
             .collect())
     }
@@ -355,6 +366,16 @@ impl Manager {
                     dir = Some(f);
                 }
                 _ => {}
+            }
+        }
+        // Else the site's own folder (Settings → Sites).
+        if dir.is_none() {
+            let s = self.settings();
+            if let Some(f) = s.site(parsed.host_str().unwrap_or_default()).map(|r| r.folder.trim()).filter(|f| !f.is_empty()) {
+                let f = PathBuf::from(f);
+                let f = if f.is_absolute() { f } else { s.download_dir.join(f) };
+                let _ = std::fs::create_dir_all(&f);
+                dir = Some(f);
             }
         }
         let dir = dir.unwrap_or_else(|| self.default_dir(store::category_of(&name.clone().unwrap_or_else(|| parsed.path().to_owned()))));
@@ -1001,18 +1022,25 @@ impl Manager {
             .and_then(|u| u.host_str().map(str::to_owned))
             .unwrap_or_default();
         let session = self.vault.for_host(&host);
+        // The person's rule for this site (Settings → Sites): its User-Agent and connections.
+        let site = s.site(&host).cloned();
+        let site_agent = site.as_ref().map(|r| r.user_agent.trim().to_owned()).filter(|a| !a.is_empty());
+        let site_conns = site.as_ref().map(|r| r.connections).filter(|c| *c > 0);
         // A session's clearance is tied to the browser that earned it: ask as that browser.
-        let (agent, fallback) = match (&session, &ctx.user_agent) {
-            (Some(sess), _) => (sess.user_agent.clone(), None),
-            (None, Some(browser)) => (browser.clone(), Some(UDM_AGENT.to_owned())),
-            (None, None) => (UDM_AGENT.to_owned(), Some(BROWSER_AGENT.to_owned())),
+        let (agent, fallback) = match (&session, &site_agent, &ctx.user_agent) {
+            (Some(sess), _, _) => (sess.user_agent.clone(), None),
+            (None, Some(own), _) => (own.clone(), None),
+            (None, None, Some(browser)) => (browser.clone(), Some(UDM_AGENT.to_owned())),
+            (None, None, None) => (UDM_AGENT.to_owned(), Some(BROWSER_AGENT.to_owned())),
         };
+        let usual = site_conns.unwrap_or(s.connections).clamp(1, udm_engine::download::MAX_CONNECTIONS);
         let connections = match &session {
-            Some(_) => s.connections.min(SESSION_CONNECTIONS),
-            None => s.connections,
+            Some(_) => usual.min(SESSION_CONNECTIONS),
+            None => usual,
         };
-        // A site-check session's clearance is for a few connections only: no boost there.
-        let boost_to = if s.boost_connections && session.is_none() { udm_engine::download::MAX_CONNECTIONS } else { 0 };
+        // A site-check session's clearance is for a few connections only: no boost there; nor
+        // past the number the person set for this site.
+        let boost_to = if s.boost_connections && session.is_none() && site_conns.is_none() { udm_engine::download::MAX_CONNECTIONS } else { 0 };
         let cookies = [session.map(|s| s.cookies), ctx.cookies]
             .into_iter()
             .flatten()
@@ -1031,13 +1059,7 @@ impl Manager {
             // Its own limit, else its site's (Settings → Network → per-site limits).
             speed_limit: (item.limit_kib > 0)
                 .then(|| item.limit_kib * 1024)
-                .or_else(|| {
-                    let host = url::Url::parse(&item.url).ok()?.host_str()?.to_ascii_lowercase();
-                    s.site_limits
-                        .iter()
-                        .find(|l| l.kib > 0 && !l.host.trim().is_empty() && host.contains(&l.host.trim().to_ascii_lowercase()))
-                        .map(|l| l.kib * 1024)
-                }),
+                .or_else(|| site.as_ref().filter(|r| r.kib > 0).map(|r| r.kib * 1024)),
             checksum: item.checksum.as_deref().and_then(udm_engine::verify::Hash::parse),
             // A debrid account that takes this host turns its link into a direct one.
             // Else a file host whose page's button gives the file (fuckingfast.co).
@@ -1186,6 +1208,7 @@ impl Manager {
                 self.complete_window(id);
                 crate::postprocess::auto_convert(self.clone(), &item, out.path.clone());
                 crate::postprocess::after_download(self.clone(), out.path.clone(), item.password.clone());
+                crate::finish::download_finished(&self.app, &self);
             }
             (Err(_), Some(Ctl::Hold)) => {
                 let store = self.store.lock().unwrap();
@@ -1689,6 +1712,7 @@ impl Manager {
                     "Download finished",
                     &path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(name),
                 );
+                crate::finish::download_finished(&self.app, &self);
             }
             (_, Some(Ctl::Remove { delete_files })) => {
                 if delete_files {
@@ -1815,17 +1839,21 @@ impl Manager {
             };
             let _ = w.set_progress_bar(state);
         }
+        // The tray icon's tooltip and its menu's first line: how many, and (Settings) how fast.
+        let with_speed = self.settings().tray_speed;
+        let line = if ticks.is_empty() {
+            "Nothing downloading".to_owned()
+        } else {
+            format!(
+                "{} downloading{}{}",
+                ticks.len(),
+                if with_speed { format!(" · {}/s", udm_engine::disk::human(speed)) } else { String::new() },
+                if size > 0 { format!(" · {}%", (done * 100 / size).min(100)) } else { String::new() }
+            )
+        };
+        crate::tray_status(&line);
         if let Some(tray) = self.app.tray_by_id("udm") {
-            let tip = if ticks.is_empty() {
-                "Ultimate Download Manager".to_owned()
-            } else {
-                format!(
-                    "Ultimate Download Manager\n{} downloading · {}/s{}",
-                    ticks.len(),
-                    udm_engine::disk::human(speed),
-                    if size > 0 { format!(" · {}%", (done * 100 / size).min(100)) } else { String::new() }
-                )
-            };
+            let tip = if ticks.is_empty() { "Ultimate Download Manager".to_owned() } else { format!("Ultimate Download Manager\n{line}") };
             let _ = tray.set_tooltip(Some(tip));
         }
     }
@@ -1833,7 +1861,9 @@ impl Manager {
     /// The Download complete window (Settings), unless a window already follows this download.
     fn complete_window(&self, id: i64) {
         let s = self.settings();
-        if !s.complete_window {
+        // Download windows close by themselves when theirs finishes (Settings): no window to
+        // show the finish in either.
+        if !s.complete_window || s.window_after_done == "close" {
             return;
         }
         // Small files only notify; and when many finish at once, no pile of windows.

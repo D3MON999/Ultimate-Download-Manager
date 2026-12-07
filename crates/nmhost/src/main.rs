@@ -653,6 +653,9 @@ fn deliver(cmd: &udm_ipc::Command) -> Result<(), Undelivered> {
 fn start_detached(app: &std::path::Path) -> io::Result<std::process::Child> {
     use std::process::{Command, Stdio};
     let mut cmd = Command::new(app);
+    // In the background: what the browser sent opens its own small window (Download video,
+    // Download file info); the main window stays hidden until the person opens it.
+    cmd.arg("--background");
     // The browser's message pipes are this host's standard streams: never the app's.
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())

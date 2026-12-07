@@ -18,6 +18,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+# The diagnostics .zip (Settings → App).
+zip = { version = "9.1.3", default-features = false, features = ["deflate"] }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
@@ -56,4 +58,6 @@ arboard = { version = "3", default-features = false }
 percent-encoding.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+# Dragging a finished file out of the list (into Explorer, a chat, an email).
+drag = "2.1.1"
 windows-sys.workspace = true

@@ -1,0 +1,93 @@
+<!doctype html>
+<!-- A page for the video button (extension/video.js, page.js) with what fooled it: an ad's
+     player laid over the real one, a page's background loop, two previews stacked in a feed
+     card, with a stand-in for the extension API. Open it in a browser (as a file), point at each
+     video and press the button; window.__sent holds what it sent. -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Video button test</title>
+<style>
+  body { margin: 0; font: 14px sans-serif; background: #222; color: #eee; }
+  .wrap { position: relative; width: 640px; height: 360px; margin: 20px; }
+  .wrap video { position: absolute; inset: 0; width: 640px; height: 360px; background: #000; }
+  #bg { display: block; width: 800px; height: 300px; margin: 20px; }
+  .card { position: relative; width: 480px; height: 270px; margin: 20px; }
+  .card video { position: absolute; left: 0; top: 0; background: #333; }
+</style>
+<script>
+  // The extension's API, as far as the content scripts use it.
+  window.__sent = [];
+  window.__ask = [];
+  window.chrome = {
+    runtime: {
+      id: "udm-test",
+      getManifest: () => ({}),
+      sendMessage: async (m) => {
+        window.__sent.push(JSON.parse(JSON.stringify(m)));
+        if (m.type === "panel") return { on: true };
+        return { ok: true };
+      },
+      onMessage: { addListener: (f) => window.__ask.push(f), removeListener() {} },
+    },
+    i18n: { getMessage: () => "" },
+    storage: { local: { get: async (d) => d, set: async () => {} }, onChanged: { addListener() {}, removeListener() {} } },
+    extension: { inIncognitoContext: false },
+  };
+</script>
+<script src="../../extension/page.js"></script>
+</head>
+<body>
+  <div class="wrap" id="player">
+    <video id="main"></video>
+    <div class="ima-ad-container" style="position:absolute;inset:0"><video id="ad" muted></video></div>
+  </div>
+  <video id="bg" muted loop autoplay></video>
+  <div class="card">
+    <video id="still" width="300" height="200"></video>
+    <video id="moving" width="480" height="270" muted></video>
+  </div>
+<script>
+  // Moving pictures without media files: a canvas's stream (srcObject plays at once).
+  function feed(id) {
+    const c = document.createElement("canvas");
+    c.width = 64; c.height = 36;
+    const g = c.getContext("2d");
+    let n = 0;
+    setInterval(() => { g.fillStyle = `hsl(${(n += 7) % 360},60%,40%)`; g.fillRect(0, 0, 64, 36); }, 50);
+    const v = document.getElementById(id);
+    v.srcObject = c.captureStream(20);
+    return v;
+  }
+  window.__start = { main: 0 };
+  feed("ad").play();
+  feed("bg").play();
+  feed("moving").play();
+  // The real player starts later (after its ad), as players do.
+  setTimeout(() => { window.__start.main = Date.now(); const v = feed("main"); v.muted = true; v.play(); }, 600);
+</script>
+  <!-- A feed card whose preview plays while the pointer is on it (as YouTube's home page): the
+       preview's player is made on entering and taken away, the card shifting, on leaving. -->
+  <div class="card" id="feed" style="width:480px;height:270px;background:#444;transition:none">
+    <a href="https://www.youtube.com/watch?v=feedVideo01">Feed video</a>
+  </div>
+<script>
+  window.__preview = { started: 0 };
+  const feedCard = document.getElementById("feed");
+  feedCard.addEventListener("mouseenter", () => {
+    if (feedCard.querySelector("video")) return;
+    const v = document.createElement("video");
+    v.width = 480; v.height = 270; v.muted = true;
+    v.style.cssText = "position:absolute;left:0;top:0";
+    feedCard.append(v);
+    window.__preview.started = Date.now();
+    feed.call(null, (v.id = "preview")).play();
+  });
+  feedCard.addEventListener("mouseleave", () => {
+    feedCard.querySelector("video")?.remove();
+    feedCard.style.marginLeft = "60px";
+  });
+</script>
+<script src="../../extension/video.js"></script>
+</body>
+</html>

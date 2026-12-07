@@ -1,6 +1,6 @@
 {
     "name": "udm",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "Ultimate Download Manager: an all-in-one downloader",
     "type": "module",
     "scripts": {

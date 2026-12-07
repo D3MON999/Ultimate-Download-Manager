@@ -6,6 +6,9 @@
   import Icon from "$lib/Icon.svelte";
   import Progress from "$lib/Progress.svelte";
   import { api, inTauri, type Choice, type Lookup, type VideoOpts } from "$lib/api";
+  import { reconcile } from "$lib/quality";
+  import { fitWindow } from "$lib/fit";
+  import FolderMenu from "$lib/FolderMenu.svelte";
   import * as fmt from "$lib/format";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -27,7 +30,10 @@
   let lookup = $state<Lookup | null>(null);
   let looking = $state(true);
   let lookupError = $state("");
-  let pick = $state(0);
+  // The person's pick (the choice itself, not its place in a list that changes when the
+  // look-up ends) and whether they made one: see $lib/quality.
+  let picked = $state.raw<Choice>(PRESETS[0]);
+  let chose = $state(false);
   let sub = $state("");
   let embed = $state(true);
   let dir = $state("");
@@ -42,15 +48,20 @@
   let sponsor = $state(false);
   let chapters = $state(false);
   let audioLang = $state("");
-  let picked = $state<Set<number>>(new Set());
+  let entriesOn = $state<Set<number>>(new Set());
   const LANG_NAMES: Record<string, string> = { en: "English", hi: "Hindi", es: "Spanish", fr: "French", de: "German", pt: "Portuguese", ja: "Japanese", ko: "Korean", ru: "Russian", ar: "Arabic", it: "Italian", ta: "Tamil", te: "Telugu", bn: "Bengali", zh: "Chinese", tr: "Turkish", id: "Indonesian" };
   const langName = (c: string) => LANG_NAMES[c.split("-")[0]] ?? c;
   /// `1:20` or `80` → `1:20` (yt-dlp takes both); empty stays empty.
   const time = (t: string) => t.trim().replace(/[^\d:.]/g, "");
   const section = $derived(time(from) || time(to) ? `${time(from) || "0"}-${time(to) || "inf"}` : "");
 
-  const choices = $derived(lookup?.kind === "video" ? lookup.choices : PRESETS);
-  const choice = $derived(choices[pick] ?? choices[0]);
+  const shown = $derived(reconcile(lookup?.kind === "video" ? lookup.choices : null, PRESETS, picked, chose));
+  const choices = $derived(shown.list);
+  const choice = $derived(shown.choice);
+  function choose(c: Choice) {
+    picked = c;
+    chose = true;
+  }
   const host = $derived.by(() => {
     try {
       return new URL(page).hostname.replace(/^www\./, "");
@@ -66,14 +77,10 @@
     const timer = setInterval(() => (elapsed = Math.round((Date.now() - t0) / 1000)), 250);
     try {
       const r = inTauri ? await api.videoLookup(page) : await demoLookup();
-      // Keep the person's choice by kind: best stays best, audio stays audio.
-      const wasAudio = choice?.audio;
+      // The selection isn't touched here: it follows from the person's pick (`shown`).
       lookup = r;
-      if (r.kind === "list") picked = new Set(r.entries.filter((e) => !e.unavailable).map((e) => e.index));
-      if (r.kind === "video") {
-        title = r.title || title;
-        pick = Math.max(0, wasAudio ? r.choices.findIndex((c) => c.audio) : 0);
-      }
+      if (r.kind === "list") entriesOn = new Set(r.entries.filter((e) => !e.unavailable).map((e) => e.index));
+      if (r.kind === "video") title = r.title || title;
     } catch (e) {
       lookupError = String(e);
     } finally {
@@ -92,6 +99,10 @@
 
   async function download() {
     error = "";
+    if (shown.blocked) {
+      error = shown.note;
+      return;
+    }
     if (!inTauri) {
       startedId = 1;
       return;
@@ -99,7 +110,7 @@
     busy = true;
     try {
       if (lookup?.kind === "list") {
-        const entries = lookup.entries.filter((e) => !e.unavailable && picked.has(e.index)).map((e) => ({ url: e.url, title: e.title }));
+        const entries = lookup.entries.filter((e) => !e.unavailable && entriesOn.has(e.index)).map((e) => ({ url: e.url, title: e.title }));
         if (!entries.length) {
           error = "Choose at least one video.";
           return;
@@ -148,7 +159,7 @@
   onMount(() => {
     if (inTauri) {
       api.settings().then((s) => {
-        applyTheme(s.theme);
+        applyTheme(s.theme, s.accent);
         if (!dirTouched) dir = s.sort_by_type ? `${s.download_dir}\\Video` : s.download_dir;
       });
     } else {
@@ -159,8 +170,11 @@
 
   // ---- sample data for the browser preview
   function demoLookup(): Promise<Lookup> {
-    if (new URLSearchParams(location.search).has("loading")) return new Promise(() => {});
-    return Promise.resolve({
+    const q = new URLSearchParams(location.search);
+    if (q.has("loading")) return new Promise(() => {});
+    // `?slow`: the formats arrive after 3 s, to try choosing while they load.
+    const wait = q.has("slow") ? new Promise((r) => setTimeout(r, 3000)) : Promise.resolve();
+    return wait.then(() => ({
       kind: "video",
       title: "Building a download manager in Rust — full walkthrough",
       duration: 1843,
@@ -173,14 +187,14 @@
         { label: "720p · mp4", selector: "d", ext: "mp4", size: 318_000_000, audio: false, holds_subs: true },
         { label: "Audio only · m4a", selector: "e", ext: "m4a", size: 29_800_000, audio: true, holds_subs: false },
       ],
-    });
+    }) as Lookup);
   }
 </script>
 
 <svelte:window onkeydown={onKey} />
 
 {#if startedId != null}
-  <Progress id={startedId} />
+  <Progress id={startedId} fresh />
 {:else}
   <div class="vw">
     <div class="head">
@@ -195,6 +209,7 @@
       </div>
     </div>
 
+    <div class="body" use:fitWindow>
     {#if looking}
       <div class="loading" role="status">
         <div class="lbar"><i></i></div>
@@ -206,15 +221,16 @@
 
     <div class="lb">{lookup?.kind === "list" ? "Quality for every video" : "Quality"}</div>
     <div class="choices" role="radiogroup" aria-label="Quality">
-      {#each choices as c, i (c.selector + i)}
-        <label class="choice" class:on={pick === i}>
-          <input type="radio" name="q" value={i} bind:group={pick} />
+      {#each choices as c, i (c.selector + c.label + i)}
+        <label class="choice" class:on={choice === c}>
+          <input type="radio" name="q" value={i} checked={choice === c} onchange={() => choose(c)} />
           <Icon name={c.audio ? "music" : "video"} size={15} />
           <span class="cl">{c.label}</span>
           <span class="mono sz">{c.size ? `~${fmt.bytes(c.size)}` : ""}</span>
         </label>
       {/each}
     </div>
+    {#if shown.note}<p class="note" class:bad={shown.blocked} role="status">{shown.note}</p>{/if}
 
     {#if lookup?.kind === "video" && lookup.subs.length && !choice.audio}
       <div class="row">
@@ -228,15 +244,15 @@
     {/if}
 
     {#if lookup?.kind === "list"}
-      <div class="lb">Videos ({picked.size} of {lookup.entries.length})
-        <button class="link" onclick={() => lookup?.kind === "list" && (picked = new Set(lookup.entries.filter((e) => !e.unavailable).map((e) => e.index)))}>All</button>
-        <button class="link" onclick={() => (picked = new Set())}>None</button>
+      <div class="lb">Videos ({entriesOn.size} of {lookup.entries.length})
+        <button class="link" onclick={() => lookup?.kind === "list" && (entriesOn = new Set(lookup.entries.filter((e) => !e.unavailable).map((e) => e.index)))}>All</button>
+        <button class="link" onclick={() => (entriesOn = new Set())}>None</button>
       </div>
       <div class="entries">
         {#each lookup.entries as e (e.index)}
           <label class="entry" class:off={e.unavailable}>
-            <input type="checkbox" disabled={e.unavailable} checked={picked.has(e.index)}
-              onchange={(ev) => { const s = new Set(picked); ev.currentTarget.checked ? s.add(e.index) : s.delete(e.index); picked = s; }} />
+            <input type="checkbox" disabled={e.unavailable} checked={entriesOn.has(e.index)}
+              onchange={(ev) => { const s = new Set(entriesOn); ev.currentTarget.checked ? s.add(e.index) : s.delete(e.index); entriesOn = s; }} />
             <span class="et">{e.index}. {e.title}</span>
             <span class="mono sz">{e.duration ? fmt.eta(Math.round(e.duration)) : ""}</span>
           </label>
@@ -273,23 +289,28 @@
     <div class="lb">Save in</div>
     <div class="field">
       <input value={dir} spellcheck="false" aria-label="Folder" oninput={(e) => { dir = e.currentTarget.value; dirTouched = true; }} />
+      <FolderMenu current={dir} onpick={(d) => { dir = d; dirTouched = true; }} />
       <button class="ib" title="Choose a folder" aria-label="Choose a folder" onclick={browse}><Icon name="folder" size={15} /></button>
     </div>
 
     {#if error}<p class="note bad" role="alert">{error}</p>{/if}
+    </div>
 
     <div class="foot">
       <button class="b" onclick={close}>Cancel</button>
       <span class="grow"></span>
-      <button class="b primary" disabled={busy} onclick={download}><Icon name="down" size={15} />{lookup?.kind === "list" ? `Download ${lookup.entries.length} videos` : "Download"}</button>
+      <button class="b primary" disabled={busy || shown.blocked} onclick={download}><Icon name="down" size={15} />{lookup?.kind === "list" ? `Download ${lookup.entries.length} videos` : "Download"}</button>
     </div>
   </div>
 {/if}
 
 <style>
   :global(html, body) { overflow: hidden; }
-  .vw { height: 100vh; display: flex; flex-direction: column; padding: 16px 20px 16px; background: var(--bg); color: var(--text); }
-  .head { display: flex; align-items: center; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+  .vw { animation: udm-rise-in var(--t-enter) var(--ease-enter) both; height: 100vh; display: flex; flex-direction: column; padding: 16px 20px 16px; background: var(--bg); color: var(--text); }
+  /* The middle scrolls when the window can't grow any more; the buttons stay in view. */
+  .body { flex: 1; min-height: 0; overflow-y: auto; margin-right: -8px; padding: 0 8px 4px 0; }
+  .body .more { display: block; }
+  .head { flex: none; display: flex; align-items: center; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
   .ficon { width: 42px; height: 42px; border-radius: 10px; border: 1px solid var(--line2); display: grid; place-items: center; color: var(--text-2); flex: none; background: var(--card); }
   .what { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .what b { font-size: 14.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -335,7 +356,7 @@
   .entry.off { opacity: 0.45; }
   .entry input { accent-color: var(--text); margin: 0; }
   .et { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .foot { margin-top: auto; padding-top: 14px; display: flex; gap: 8px; align-items: center; border-top: 1px solid var(--line); }
+  .foot { flex: none; margin-top: 10px; padding-top: 14px; display: flex; gap: 8px; align-items: center; border-top: 1px solid var(--line); }
   .grow { flex: 1; }
   .b { height: 36px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--line2); background: transparent; color: var(--text-2); font-size: 13px; display: inline-flex; align-items: center; gap: 7px; }
   .b:hover:not(:disabled) { border-color: var(--line3); color: var(--text); }

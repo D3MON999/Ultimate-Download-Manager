@@ -64,6 +64,11 @@ impl Swarm {
         }
     }
 
+    /// A finished torrent is still being shared.
+    pub fn seeding(&self) -> bool {
+        !self.seeding_since.lock().unwrap().is_empty()
+    }
+
     /// The settings the session starts with (the adapter, port, DHT, UPnP, proxy, blocklist):
     /// a change to these applies at Ultimate Download Manager's next start. Limits apply at once (`follow`).
     pub fn set_settings(&self, s: &crate::settings::Settings) {
@@ -571,6 +576,7 @@ pub async fn follow(m: Arc<Manager>) {
             match st.phase {
                 Phase::Finished => {
                     m.torrent_done(it.id, st.total);
+                    crate::finish::download_finished(&m.app, &m);
                     if !s.seed_when_done || seeded_enough(&m, &o, &st, &s) {
                         // Out of the session, files kept: the files are free to move or open
                         // (a paused torrent still holds them). Resuming adds it back from the

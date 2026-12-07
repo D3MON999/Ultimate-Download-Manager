@@ -25,6 +25,8 @@ export type Row = {
   conns: number;
   tags?: string;
   queue?: string;
+  /// Finished, but the file is no longer where it was saved.
+  missing?: boolean;
 };
 
 export type Tick = {
@@ -88,20 +90,31 @@ export type Settings = {
   archive_passwords: string[];
   rules: Rule[];
   theme: "dark" | "light" | "system" | "dock";
+  /// The accent colour (theme/apply.ts ACCENTS); empty: the theme's own.
+  accent: string;
   theme_dock_seen?: boolean;
   autostart: boolean;
   sound: boolean;
   ask_where: boolean;
   ask_skip_types: string[];
   last_dirs: Record<string, string>;
+  fav_dirs: string[];
+  recent_dirs: string[];
   layout: "split" | "table";
   handle_torrents: boolean;
   txt_menu: boolean;
   hotkey: string;
   complete_window: boolean;
   complete_min_mb: number;
+  float_window: boolean;
+  tray_speed: boolean;
+  keep_awake: boolean;
+  /// When a download finishes and nothing else is left: the main window to the notification area, or the app closes.
+  app_after_done: "tray" | "exit";
+  /// When a download finishes, its own window: the Download complete view, or it closes.
+  window_after_done: "show" | "close";
   asked_torrents: boolean;
-  site_limits: { host: string; kib: number }[];
+  site_limits: { host: string; kib: number; connections: number; user_agent: string; folder: string }[];
   queues: Queue[];
   main_paused: boolean;
   auto_convert: { enabled: boolean; host: string; category: string; preset: string; delete_original: boolean }[];
@@ -220,6 +233,8 @@ export type Details =
 export const api = {
   clearList: (which: "finished" | "failed" | "missing" | "all", deleteFiles: boolean) => invoke<number>("clear_list", { which, deleteFiles }),
   redownload: (ids: number[]) => invoke<void>("redownload", { ids }),
+  /// Drag a finished download's file out of the window (Windows' own drag).
+  dragOut: (id: number) => invoke<void>("drag_out", { id }),
   openWith: (id: number) => invoke<void>("open_with", { id }),
   setTags: (ids: number[], tags: string) => invoke<void>("set_tags", { ids, tags }),
   setQueue: (ids: number[], queue: string) => invoke<void>("set_queue", { ids, queue }),
@@ -266,6 +281,8 @@ export const api = {
     invoke<{ chromium: string | null; firefox: string | null; host: { Ok?: string; Err?: string } }>("extension_info"),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
   openCrashReports: () => invoke<void>("open_crash_reports"),
+  /// The logs, crash reports and settings in one .zip for a bug report (private things removed).
+  exportDiagnostics: (path: string) => invoke<number>("export_diagnostics", { path }),
   grab: (text: string) => invoke<Grabbed[]>("grab_links", { text }),
   addGrabbed: (picks: { url: string; kind: string; name: string }[], dir: string | null, start: boolean) =>
     invoke<number>("add_grabbed", { picks, dir, start }),
@@ -297,6 +314,8 @@ export const api = {
     invoke<number>("add_playlist", { entries, quality, dir }),
   settings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<Settings>("set_settings", { settings }),
+  /// The main window, on the torrent dialog for a magnet link when one is given.
+  openMain: (magnet: string | null = null) => invoke<void>("open_main", { magnet }),
 };
 
 export function onChanged(f: () => void): Promise<UnlistenFn> {

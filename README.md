@@ -83,6 +83,8 @@
 
 Paste a page full of links into the link grabber and pick what you want: split archives go into one folder and unpack once the last part arrives. File hosts, debrid accounts, image galleries, channel subscriptions, a phone remote and Click'n'Load are all in the app too.
 
+A floating window can sit on top of everything with the speed and what is downloading; drop links on it to add them. Finished files drag straight out of the list into a folder or a chat, and each site can have its own speed limit, connections and folder.
+
 ## Safe by design
 
 <p align="center">
@@ -98,7 +100,7 @@ Paste a page full of links into the link grabber and pick what you want: split a
 
 ## Make it yours
 
-Choose from three themes, or match your Windows light or dark mode, and switch between the list and table layouts.
+Choose from three themes, or match your Windows light or dark mode, pick one of ten accent colours, and switch between the list and table layouts.
 
 <table>
   <tr>

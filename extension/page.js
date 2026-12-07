@@ -1,4 +1,5 @@
 // Ultimate Download Manager's link watcher (a content script, in every page and frame):
+//  - when each video or sound player began loading what it plays (for video.js, below);
 //  - a link clicked with Alt held is the browser's to download (background.js leaves its download
 //    alone), the key the app's help names for it;
 //  - Safari only: it has no downloads API, so background.js can't take a download from the
@@ -95,11 +96,29 @@
   };
   addEventListener("click", note, true);
   addEventListener("auxclick", note, true);
+
+  // ---- when each player began loading what it plays (for video.js) ----------------------------
+  // From the page's start (this script runs before the page's own): a player's `loadstart` (a new
+  // source, a MediaSource attached), `emptied` (its source taken away: the next video comes) and
+  // `playing`. The download button sends these with the player, and the background matches the
+  // stream loaded for this very start, not an ad's or the video watched before in the same player.
+  // Media events don't bubble: caught on their way down (capture).
+  const times = globalThis.__udmMediaTimes || (globalThis.__udmMediaTimes = new WeakMap());
+  const onMedia = (e) => {
+    const v = e.target;
+    if (!(v instanceof HTMLMediaElement)) return;
+    const t = times.get(v) || {};
+    if (e.type === "loadstart" || e.type === "emptied") t.loadedAt = Date.now();
+    if (e.type === "playing") t.playedAt = Date.now();
+    times.set(v, t);
+  };
+  for (const type of ["loadstart", "emptied", "playing"]) addEventListener(type, onMedia, true);
   globalThis.__udmPage = {
     alive: () => Boolean(ext.runtime?.id),
     stop: () => {
       removeEventListener("click", note, true);
       removeEventListener("auxclick", note, true);
+      for (const type of ["loadstart", "emptied", "playing"]) removeEventListener(type, onMedia, true);
       if (SAFARI) ext.storage.onChanged.removeListener(onStorage);
     },
   };

@@ -9,13 +9,40 @@ use udm_extract::{Format, Limits, Policy, Subfolder, volume_key};
 
 use crate::manager::Manager;
 
+/// Finished downloads still being scanned, unpacked or converted: the app doesn't close under
+/// them (`finish`).
+static WORKING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Work after a download is going on now.
+pub fn working() -> bool {
+    WORKING.load(std::sync::atomic::Ordering::SeqCst) > 0
+}
+
+/// Counts one piece of work for `working` while it lives.
+struct Working;
+
+impl Working {
+    fn start() -> Working {
+        WORKING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Working
+    }
+}
+
+impl Drop for Working {
+    fn drop(&mut self) {
+        WORKING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 pub fn after_download(m: Arc<Manager>, path: PathBuf, password: Option<String>) {
     // A .torrent file (a browser's download of one): open it as a torrent, to pick its files.
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("torrent")) {
         m.show_torrent(&path);
         return;
     }
+    let work = Working::start();
     tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
         let s = m.settings();
         if s.sound {
             ding();
@@ -257,7 +284,9 @@ pub fn auto_convert(m: Arc<Manager>, item: &crate::store::Item, path: PathBuf) {
     }) else {
         return;
     };
+    let work = Working::start();
     tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         match convert(&path, &rule.preset) {
             Ok(out) => {

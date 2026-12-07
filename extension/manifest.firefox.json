@@ -2,7 +2,7 @@
     "manifest_version": 3,
     "default_locale": "en",
     "name": "__MSG_name__",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "__MSG_description__",
     "browser_specific_settings": {
         "gecko": {
@@ -33,6 +33,7 @@
     ],
     "background": {
         "scripts": [
+            "pick.js",
             "background.js"
         ]
     },

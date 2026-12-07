@@ -2,9 +2,13 @@
 
 mod accounts;
 mod autostart;
+mod awake;
 mod bridge;
 mod clipboard;
 mod crash;
+mod diagnostics;
+mod finish;
+mod float;
 mod cnl;
 mod creds;
 mod grabber;
@@ -32,7 +36,7 @@ use std::sync::Arc;
 use manager::{Manager, RowView};
 use serde::Serialize;
 use settings::Settings;
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager as _, State, WindowEvent};
 
@@ -356,6 +360,29 @@ async fn torrent_port_check(m: State<'_, Arc<Manager>>) -> Result<serde_json::Va
 #[tauri::command]
 fn clear_list(m: Mgr, which: String, delete_files: bool) -> Result<usize, String> {
     m.inner().clear_list(&which, delete_files)
+}
+
+/// A finished download's file dragged out of the list: Windows' own drag, so it can be dropped
+/// into Explorer, a chat or an email like a file from a folder. Started on the window's thread.
+#[tauri::command]
+fn drag_out(window: tauri::WebviewWindow, m: Mgr, id: i64) -> Result<(), String> {
+    let item = m.item(id)?;
+    let path = item.file.map(PathBuf::from).filter(|p| p.exists()).ok_or("The file isn't there any more.")?;
+    #[cfg(windows)]
+    {
+        let w = window.clone();
+        window
+            .run_on_main_thread(move || {
+                let icon = drag::Image::Raw(include_bytes!("../icons/32x32.png").to_vec());
+                if let Err(e) = drag::start_drag(&w, drag::DragItem::Files(vec![path]), icon, |_, _| {}, drag::Options::default()) {
+                    tracing::warn!(target: "udm", "drag out: {e}");
+                }
+            })
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(windows))]
+    let _ = (window, path);
+    Ok(())
 }
 
 #[tauri::command]
@@ -702,7 +729,15 @@ fn add_video(
     opts: video::VideoOpts,
     dir: Option<String>,
 ) -> Result<i64, String> {
-    m.add_video(&page, &title, &opts, dir.filter(|d| !d.trim().is_empty()).map(PathBuf::from), None)
+    let dir = dir.filter(|d| !d.trim().is_empty());
+    let id = m.add_video(&page, &title, &opts, dir.clone().map(PathBuf::from), None)?;
+    // The folder chosen in the window: first among the recent ones there.
+    if let Some(d) = dir {
+        let mut s = m.settings();
+        s.note_dir(&d);
+        let _ = m.set_settings(s);
+    }
+    Ok(id)
 }
 
 #[derive(serde::Deserialize)]
@@ -768,6 +803,14 @@ async fn extension_info(app: AppHandle) -> ExtensionInfo {
 }
 
 /// The folder crash reports are written to (made if it isn't there yet).
+/// "Export diagnostics": the logs, crash reports and settings in one .zip, private things taken
+/// out. Returns how many files it holds.
+#[tauri::command]
+fn export_diagnostics(m: Mgr, path: String) -> Result<usize, String> {
+    let data = udm_ipc::data_dir().ok_or("no data folder")?;
+    diagnostics::export(&m, &data, std::path::Path::new(&path))
+}
+
 #[tauri::command]
 fn open_crash_reports() -> Result<(), String> {
     let data = udm_ipc::data_dir().ok_or("no data folder")?;
@@ -954,6 +997,16 @@ fn add_from_args(app: &AppHandle, args: &[String]) {
     }
 }
 
+/// The floating window's "open the app", and a magnet link dropped on it (the torrent dialog,
+/// to pick its files).
+#[tauri::command]
+fn open_main(app: AppHandle, magnet: Option<String>) {
+    show_main(&app);
+    if let Some(m) = magnet.filter(|m| m.trim_start().to_ascii_lowercase().starts_with("magnet:?")) {
+        let _ = app.emit(bridge::EV_SHOW, serde_json::json!({ "torrent": m }).to_string());
+    }
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
@@ -962,10 +1015,50 @@ fn show_main(app: &AppHandle) {
     }
 }
 
+/// The tray menu's first line (what downloads and how fast) and its floating-window switch,
+/// changed as things happen (`tray_status`, `tray_float`).
+static TRAY_STATUS: std::sync::OnceLock<MenuItem<tauri::Wry>> = std::sync::OnceLock::new();
+static TRAY_FLOAT: std::sync::OnceLock<CheckMenuItem<tauri::Wry>> = std::sync::OnceLock::new();
+
+/// The tray menu's status line.
+pub fn tray_status(text: &str) {
+    if let Some(i) = TRAY_STATUS.get()
+        && i.text().ok().as_deref() != Some(text)
+    {
+        let _ = i.set_text(text);
+    }
+}
+
+/// The tray menu's floating-window tick, as the setting is.
+pub fn tray_float(on: bool) {
+    if let Some(i) = TRAY_FLOAT.get() {
+        let _ = i.set_checked(on);
+    }
+}
+
+/// Every download in these states, for the tray's Pause all and Resume all.
+fn ids_in(app: &AppHandle, states: &[store::State]) -> Vec<i64> {
+    app.try_state::<Arc<Manager>>()
+        .and_then(|m| m.list().ok())
+        .unwrap_or_default()
+        .iter()
+        .filter(|r| states.contains(&r.item.state))
+        .map(|r| r.item.id)
+        .collect()
+}
+
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let float_on = app.try_state::<Arc<Manager>>().is_some_and(|m| m.settings().float_window);
+    let status = MenuItem::with_id(app, "status", "Nothing downloading", false, None::<&str>)?;
+    let pause = MenuItem::with_id(app, "pause-all", "Pause all", true, None::<&str>)?;
+    let resume = MenuItem::with_id(app, "resume-all", "Resume all", true, None::<&str>)?;
+    let float = CheckMenuItem::with_id(app, "float", "Floating window", true, float_on, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "Open Ultimate Download Manager", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &quit])?;
+    let line = || PredefinedMenuItem::separator(app);
+    let menu = Menu::with_items(app, &[&status, &line()?, &pause, &resume, &float, &line()?, &open, &quit])?;
+    let _ = TRAY_STATUS.set(status);
+    let _ = TRAY_FLOAT.set(float);
     let mut tray = TrayIconBuilder::with_id("udm")
         .tooltip("Ultimate Download Manager")
         .menu(&menu)
@@ -973,6 +1066,25 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, e| match e.id().as_ref() {
             "open" => show_main(app),
             "quit" => app.exit(0),
+            "pause-all" => {
+                let ids = ids_in(app, &[store::State::Downloading, store::State::Queued]);
+                if let Some(m) = app.try_state::<Arc<Manager>>() {
+                    let _ = m.pause(&ids);
+                }
+            }
+            "resume-all" => {
+                let ids = ids_in(app, &[store::State::Paused]);
+                if let Some(m) = app.try_state::<Arc<Manager>>() {
+                    let _ = m.resume(&ids);
+                }
+            }
+            "float" => {
+                if let Some(m) = app.try_state::<Arc<Manager>>() {
+                    let mut s = m.settings();
+                    s.float_window = !s.float_window;
+                    let _ = m.set_settings(s);
+                }
+            }
             _ => {}
         })
         .on_tray_icon_event(|tray, e| {
@@ -1070,14 +1182,27 @@ pub fn run() {
                 let _ = bridge::register_host();
             });
             let args: Vec<String> = std::env::args().collect();
+            // The main window starts hidden: shown now, unless this start is a background one
+            // (with Windows, or by the browser's helper for a download, whose own small window
+            // opens instead).
+            if !args.iter().any(|a| a == "--background") {
+                show_main(app.handle());
+            }
             add_from_args(app.handle(), &args);
             if let Some(m) = app.try_state::<Arc<Manager>>() {
                 hotkey::apply(app.handle(), &m.settings().hotkey);
+                float::apply(app.handle(), m.settings().float_window);
+                awake::start(m.inner().clone());
             }
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+            // Only the main window goes to the notification area when closed: a download's own
+            // window (Download video, Download file info, progress) closes for real. It used to
+            // be hidden too, so closed windows piled up out of sight.
+            if let WindowEvent::CloseRequested { api, .. } = event
+                && window.label() == "main"
+            {
                 let to_tray = window
                     .app_handle()
                     .try_state::<Arc<Manager>>()
@@ -1090,6 +1215,9 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            open_main,
+            export_diagnostics,
+            drag_out,
             assist_download,
             add_gallery,
             asked_download,

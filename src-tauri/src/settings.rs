@@ -94,6 +94,15 @@ pub struct Settings {
     // ---- The app
     /// `dock` (the default), `dark` (Obsidian), `light` or `system`.
     pub theme: String,
+    /// The accent colour (`amber`, `mint`, `sky`…); empty: the theme's own.
+    pub accent: String,
+    /// The floating window: a small bubble on top of other windows with the speed and what is
+    /// downloading; links dropped on it are added.
+    pub float_window: bool,
+    /// The speed on the tray icon's tooltip and in its menu (off: only how many download).
+    pub tray_speed: bool,
+    /// Keep the computer awake while something downloads (it may sleep again once nothing does).
+    pub keep_awake: bool,
     /// Dock became the default: a settings file from before it, still on the old
     /// default `dark`, is moved to Dock once. Missing in older files, so false there.
     #[serde(default)]
@@ -108,6 +117,10 @@ pub struct Settings {
     pub ask_skip_types: Vec<String>,
     /// The folder last chosen for each category.
     pub last_dirs: std::collections::HashMap<String, String>,
+    /// Folders the person keeps at hand in the download windows (Favourites).
+    pub fav_dirs: Vec<String>,
+    /// The folders downloads were last saved in, newest first (at most `RECENT_DIRS`).
+    pub recent_dirs: Vec<String>,
     /// The main window: `split` (a list, and the chosen download in full beside it) or `table`.
     pub layout: String,
     /// Magnet links and .torrent files open in Ultimate Download Manager.
@@ -120,9 +133,16 @@ pub struct Settings {
     pub complete_window: bool,
     /// … for files at least this big, MB (small ones only notify).
     pub complete_min_mb: u64,
+    /// What the app does once a download finishes and nothing else is left to do: `tray`
+    /// (the main window goes to the notification area) or `exit` (the app closes).
+    pub app_after_done: String,
+    /// What a download's own window does when its download finishes: `show` (the Download
+    /// complete view, with Open and Open folder) or `close` (it closes by itself).
+    pub window_after_done: String,
     /// The person has answered "open magnet links with Ultimate Download Manager?".
     pub asked_torrents: bool,
-    /// Downloads from these sites at most this fast, each (KiB/s).
+    /// The person's rules per site: a speed limit, connections, a User-Agent, a folder
+    /// (Settings → Sites). Kept under its first name, when it held speed limits only.
     pub site_limits: Vec<SiteLimit>,
     /// Queues besides Main, which runs `max_parallel` at once in the download hours.
     pub queues: Vec<Queue>,
@@ -153,8 +173,24 @@ pub const MAIN_QUEUE: &str = "main";
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SiteLimit {
+    /// Part of the host (`example.com` covers its www. and cdn. too).
     pub host: String,
+    /// Each download from it at most this fast, KiB/s (0: no limit of its own).
     pub kib: u64,
+    /// Connections per download (0: the usual number).
+    pub connections: u32,
+    /// The User-Agent sent to it (empty: the browser's, or the app's own).
+    pub user_agent: String,
+    /// Where its downloads go (empty: the usual folder; a relative name is inside the download
+    /// folder).
+    pub folder: String,
+}
+
+impl SiteLimit {
+    pub fn matches(&self, host: &str) -> bool {
+        let h = self.host.trim().to_ascii_lowercase();
+        !h.is_empty() && host.to_ascii_lowercase().contains(&h)
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -238,6 +274,12 @@ pub fn wildcard(pattern: &str, text: &str) -> bool {
 
 /// The download-what-I-copied shortcut. Ctrl+Shift+D was the first default, but browsers use it
 /// (bookmark all tabs), and a shortcut taken for the whole system takes it from them.
+/// The accent colours the app offers (src/lib/theme/apply.ts ACCENTS); empty is the theme's own.
+pub const ACCENTS: [&str; 11] = ["", "amber", "mint", "sky", "indigo", "violet", "rose", "coral", "lime", "teal", "gold"];
+
+/// How many recent folders the download windows offer.
+pub const RECENT_DIRS: usize = 8;
+
 pub const HOTKEY: &str = "CommandOrControl+Alt+D";
 const OLD_HOTKEY: &str = "CommandOrControl+Shift+D";
 
@@ -286,18 +328,26 @@ impl Default for Settings {
             archive_passwords: Vec::new(),
             rules: Vec::new(),
             theme: "dock".into(),
+            accent: String::new(),
+            float_window: false,
+            tray_speed: true,
+            keep_awake: true,
             theme_dock_seen: true,
             autostart: false,
             sound: false,
             ask_where: true,
             ask_skip_types: Vec::new(),
             last_dirs: std::collections::HashMap::new(),
+            fav_dirs: Vec::new(),
+            recent_dirs: Vec::new(),
             layout: "split".into(),
             handle_torrents: false,
             txt_menu: true,
             hotkey: HOTKEY.into(),
             complete_window: true,
             complete_min_mb: 50,
+            app_after_done: "tray".into(),
+            window_after_done: "show".into(),
             asked_torrents: false,
             site_limits: Vec::new(),
             queues: Vec::new(),
@@ -357,6 +407,15 @@ impl Settings {
         if !matches!(self.theme.as_str(), "dark" | "light" | "system" | "dock") {
             self.theme = "dock".into();
         }
+        if !ACCENTS.contains(&self.accent.as_str()) {
+            self.accent.clear();
+        }
+        if !matches!(self.app_after_done.as_str(), "tray" | "exit") {
+            self.app_after_done = "tray".into();
+        }
+        if !matches!(self.window_after_done.as_str(), "show" | "close") {
+            self.window_after_done = "show".into();
+        }
         self
     }
 
@@ -389,6 +448,22 @@ impl Settings {
         Proxy::Manual { url, login, http: true, https: true }
     }
 
+    /// A folder a download was just saved in: first among the recent ones.
+    pub fn note_dir(&mut self, dir: &str) {
+        let dir = dir.trim().trim_end_matches(['\\', '/']).to_owned();
+        if dir.is_empty() {
+            return;
+        }
+        self.recent_dirs.retain(|d| !d.eq_ignore_ascii_case(&dir));
+        self.recent_dirs.insert(0, dir);
+        self.recent_dirs.truncate(RECENT_DIRS);
+    }
+
+    /// The person's rule for this host, if any (Settings → Sites): the first that matches.
+    pub fn site(&self, host: &str) -> Option<&SiteLimit> {
+        self.site_limits.iter().find(|l| l.matches(host))
+    }
+
     /// A SOCKS proxy for torrents (librqbit takes only `socks5://`).
     pub fn torrent_proxy(&self) -> Option<String> {
         let p = self.proxy.trim();
@@ -417,6 +492,56 @@ mod tests {
         // A new install.
         assert_eq!(Settings::default().theme, "dock");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn after_done_defaults_survive_old_files_and_bad_values() {
+        let dir = std::env::temp_dir().join(format!("udm-settings-done-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("settings.json");
+        // A new install, and a file from before these settings: the tray, the complete view.
+        assert_eq!(Settings::default().app_after_done, "tray");
+        assert_eq!(Settings::default().window_after_done, "show");
+        std::fs::write(&p, r#"{"theme":"light"}"#).unwrap();
+        let s = Settings::load(&p);
+        assert_eq!((s.app_after_done.as_str(), s.window_after_done.as_str()), ("tray", "show"));
+        // Chosen: kept across a save and a load.
+        let mut s = Settings::default();
+        s.app_after_done = "exit".into();
+        s.window_after_done = "close".into();
+        s.save(&p).unwrap();
+        let back = Settings::load(&p);
+        assert_eq!((back.app_after_done.as_str(), back.window_after_done.as_str()), ("exit", "close"));
+        // Anything else: the defaults.
+        std::fs::write(&p, r#"{"app_after_done":"explode","window_after_done":""}"#).unwrap();
+        let s = Settings::load(&p);
+        assert_eq!((s.app_after_done.as_str(), s.window_after_done.as_str()), ("tray", "show"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn site_rules_and_recent_folders() {
+        let mut s = Settings::default();
+        s.site_limits = vec![
+            SiteLimit { host: "".into(), kib: 100, ..Default::default() },
+            SiteLimit { host: "Example.com".into(), connections: 4, user_agent: "UA".into(), ..Default::default() },
+        ];
+        // A site and its subdomains, any case; an empty rule matches nothing.
+        assert_eq!(s.site("cdn.example.com").map(|r| r.connections), Some(4));
+        assert!(s.site("other.org").is_none());
+        // An old file's speed limits load with the new fields empty.
+        let old: Settings = serde_json::from_str(r#"{"site_limits":[{"host":"a.com","kib":512}]}"#).unwrap();
+        let r = old.site("a.com").unwrap();
+        assert_eq!((r.kib, r.connections, r.user_agent.as_str(), r.folder.as_str()), (512, 0, "", ""));
+        // Recent folders: newest first, no repeats (any case, a trailing slash), at most RECENT_DIRS.
+        for d in ["D:\\A", "D:\\B", "d:\\a\\", "D:\\C"] {
+            s.note_dir(d);
+        }
+        assert_eq!(s.recent_dirs, ["D:\\C", "d:\\a", "D:\\B"]);
+        for i in 0..20 {
+            s.note_dir(&format!("E:\\{i}"));
+        }
+        assert_eq!(s.recent_dirs.len(), RECENT_DIRS);
     }
 
     #[test]

@@ -10,6 +10,8 @@
   import { invoke } from "@tauri-apps/api/core";
   import { onMount } from "svelte";
   import Progress from "$lib/Progress.svelte";
+  import { fitWindow } from "$lib/fit";
+  import FolderMenu from "$lib/FolderMenu.svelte";
 
   let { token }: { token: string } = $props();
 
@@ -40,7 +42,8 @@
     const p = fullPath;
     const sz = size;
     clearTimeout(pinfoTimer);
-    if (!inTauri || !name.trim() || !dir.trim()) {
+    if (!inTauri) return;
+    if (!name.trim() || !dir.trim()) {
       pinfo = null;
       return;
     }
@@ -113,12 +116,14 @@
       failed = String(e);
       return;
     }
+    // The browser preview: `?exists`, a file of this name already there.
+    if (!inTauri && new URLSearchParams(location.search).has("exists")) pinfo = { exists: true, free: 46_300_000_000, problem: null, renamed: "Hozy (1).rar" };
     name = v.name;
     size = v.size;
     setCategory(v.category);
     if (inTauri) {
       api.settings().then((s) => {
-        applyTheme(s.theme);
+        applyTheme(s.theme, s.accent);
       });
       // The size and whether it can resume, from a quick look (the browser didn't always say).
       if (size == null) api.probe(v.url).then((info) => { if (size == null && info.size) size = info.size; }).catch(() => {});
@@ -129,7 +134,7 @@
 <svelte:window onkeydown={onKey} />
 
 {#if startedId != null}
-  <Progress id={startedId} />
+  <Progress id={startedId} fresh />
 {:else}
 <div class="nd">
   {#if failed}
@@ -149,6 +154,7 @@
       </div>
     </div>
 
+    <div class="body" use:fitWindow>
     <label class="lb" for="nd-url">Address</label>
     <div class="field ro">
       <input id="nd-url" value={v.url} readonly spellcheck="false" />
@@ -178,6 +184,7 @@
           name = i >= 0 ? p.slice(i + 1) : p;
           dirTouched = true;
         }} />
+      <FolderMenu current={dir} onpick={(d) => { dir = d; dirTouched = true; }} />
       <button class="ib" title="Choose a folder" aria-label="Choose a folder" onclick={browse}><Icon name="folder" size={15} /></button>
     </div>
 
@@ -198,6 +205,7 @@
       <label class="skip"><input type="checkbox" bind:checked={skip} /> Don't ask for .{v.ext} files (start them in their category's folder)</label>
     {/if}
     {#if error}<p class="err" role="alert">{error}</p>{/if}
+    </div>
 
     <div class="foot">
       <button class="b" onclick={cancel}>Cancel</button>
@@ -211,8 +219,10 @@
 
 <style>
   :global(html, body) { overflow: hidden; }
-  .nd { height: 100vh; display: flex; flex-direction: column; padding: 16px 20px 16px; background: var(--bg); color: var(--text); }
-  .head { display: flex; align-items: center; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+  .nd { animation: udm-rise-in var(--t-enter) var(--ease-enter) both; height: 100vh; display: flex; flex-direction: column; padding: 16px 20px 16px; background: var(--bg); color: var(--text); }
+  .head { flex: none; display: flex; align-items: center; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+  /* The middle scrolls when the window can't grow any more; the buttons stay in view. */
+  .body { flex: 1; min-height: 0; overflow-y: auto; margin-right: -8px; padding: 0 8px 4px 0; }
   .ficon { width: 42px; height: 42px; border-radius: 10px; border: 1px solid var(--line2); display: grid; place-items: center; color: var(--text-2); flex: none; background: var(--card); }
   .what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .nm { border: 1px solid transparent; background: transparent; color: var(--text); font-weight: 500; font-size: 14.5px; padding: 3px 6px; margin-left: -6px; border-radius: 6px; outline: none; text-overflow: ellipsis; }
@@ -237,7 +247,7 @@
   .exists span { color: var(--text); }
   .exists label { display: flex; gap: 8px; align-items: center; }
   .exists input { accent-color: var(--text); margin: 0; }
-  .foot { margin-top: auto; padding-top: 14px; display: flex; gap: 8px; align-items: center; border-top: 1px solid var(--line); }
+  .foot { flex: none; margin-top: 10px; padding-top: 14px; display: flex; gap: 8px; align-items: center; border-top: 1px solid var(--line); }
   .grow { flex: 1; }
   .b { height: 36px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--line2); background: transparent; color: var(--text-2); font-size: 13px; display: inline-flex; align-items: center; gap: 7px; }
   .b:hover:not(:disabled) { border-color: var(--line3); color: var(--text); }

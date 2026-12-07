@@ -12,7 +12,9 @@
   import ErrorBox from "$lib/ErrorBox.svelte";
   import ServerFlag from "$lib/ServerFlag.svelte";
 
-  let { id }: { id: number } = $props();
+  // `fresh`: this window started the download (Download video, Download file info), so its
+  // finish counts even when the first look already finds it done (a small file).
+  let { id, fresh = false }: { id: number; fresh?: boolean } = $props();
 
   let row = $state<Row | null>(null);
   let details = $state<Details | null>(null);
@@ -44,9 +46,27 @@
     try {
       row = await invoke<Row>("download_row", { id });
       if (row.state === "downloading" || details == null) details = await api.details(id).catch(() => details);
+      noteState(row.state);
     } catch (e) {
       gone = String(e);
     }
+  }
+
+  // Settings → "When a download finishes" → its window: the Download complete view (the
+  // default), or the window closes by itself. Only for a finish this window saw happen: one
+  // opened on a download already done (from the list) stays. Closing only closes the window:
+  // the file is complete by then, and other downloads go on.
+  // svelte-ignore state_referenced_locally
+  let seen: Row["state"] | null = fresh ? "queued" : null;
+  let closing = false;
+  async function noteState(state: Row["state"]) {
+    const was = seen;
+    seen = state;
+    if (state !== "done" || was == null || was === "done" || closing) return;
+    closing = true;
+    const s = await api.settings().catch(() => null);
+    if (s?.window_after_done === "close") setTimeout(close, 600);
+    else closing = false;
   }
 
   // The window's title shows how far it is (seen on the taskbar).
@@ -73,7 +93,7 @@
     timer = setInterval(load, 500);
     if (inTauri) {
       api.settings().then((s) => {
-        applyTheme(s.theme);
+        applyTheme(s.theme, s.accent);
       });
     }
   });
