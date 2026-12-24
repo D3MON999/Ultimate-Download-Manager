@@ -79,6 +79,30 @@ pub fn route(s: &Settings) -> udm_engine::Route {
     udm_engine::net::route_for(&s.adapter, &udm_engine::net::adapters())
 }
 
+/// Share the adapter and the proxy with everything that connects outside a download of its own:
+/// the video and gallery tools, and [`net`].
+pub fn share_network(s: &Settings) {
+    udm_tools::proc::set_route(route(s));
+    udm_tools::proc::set_proxy(s.engine_proxy());
+}
+
+/// The options for a request that isn't a queued download (a link's check, a file host's page, a
+/// feed, a debrid service): through the same adapter and proxy as the downloads.
+pub fn net() -> udm_engine::Options {
+    udm_engine::Options {
+        route: udm_tools::proc::route(),
+        proxy: udm_tools::proc::proxy(),
+        ..Default::default()
+    }
+}
+
+/// A client for such requests to `url`'s server.
+pub fn client(url: &str, agent: &str) -> Result<reqwest::Client, String> {
+    let url = url::Url::parse(url).map_err(|e| e.to_string())?;
+    let opts = udm_engine::Options { user_agent: agent.to_owned(), ..net() };
+    udm_engine::http_client(&opts, &url).map_err(|e| e.to_string())
+}
+
 #[derive(Serialize)]
 pub struct AdapterView {
     pub name: String,
@@ -141,7 +165,8 @@ pub async fn run(m: Arc<Manager>) {
         every.tick().await;
         let s = m.settings();
         m.set_limit(limit_now(&s));
-        udm_tools::proc::set_route(route(&s));
+        share_network(&s);
+        m.follow_network();
         let open = in_window(&s);
         let was_held = m.held();
         m.set_held(!open);
@@ -190,6 +215,32 @@ fn when_done(m: &Arc<Manager>, what: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With the chosen adapter off, nothing may connect (the kill switch), checks included; and
+    /// the proxy reaches the tools. One test: the shared network is the whole process's.
+    #[tokio::test]
+    async fn every_request_follows_the_network_settings() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", server.local_addr().unwrap());
+        share_network(&Settings { adapter: "No such VPN".into(), ..Default::default() });
+        assert!(matches!(net().route, udm_engine::Route::Down { .. }));
+        assert!(client("https://example.com/", "t").is_err());
+        assert!(udm_engine::probe(url::Url::parse("https://example.com/a").unwrap(), Default::default(), &net()).await.is_err());
+
+        share_network(&Settings { proxy: url.trim_end_matches('/').to_owned(), ..Default::default() });
+        assert!(net().route.is_any());
+        let asked = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut c, _) = server.accept().unwrap();
+            let mut b = [0u8; 1024];
+            let n = c.read(&mut b).unwrap();
+            c.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();
+            String::from_utf8_lossy(&b[..n]).into_owned()
+        });
+        client("http://site.invalid/x", "t").unwrap().get("http://site.invalid/x").send().await.unwrap();
+        assert!(asked.join().unwrap().starts_with("GET http://site.invalid/x"));
+        share_network(&Settings::default());
+    }
 
     #[test]
     fn times_and_spans() {

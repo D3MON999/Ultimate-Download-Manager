@@ -27,3 +27,31 @@
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro UDM_CLOSE_RUNNING
 !macroend
+
+; Uninstalled for good (not an update): the entries the app made for this person go too, only where
+; they still open this copy: Start with Windows, magnet links, .torrent files, the text-file menu.
+!macro NSIS_HOOK_POSTUNINSTALL
+  ${If} $UpdateMode <> 1
+    ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "UltimateDownloadManager"
+    ${If} $0 == '"$INSTDIR\udm.exe" --background'
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "UltimateDownloadManager"
+    ${EndIf}
+    ReadRegStr $0 HKCU "Software\Classes\magnet\shell\open\command" ""
+    ${If} $0 == '"$INSTDIR\udm.exe" "%1"'
+      DeleteRegKey HKCU "Software\Classes\magnet"
+    ${EndIf}
+    ReadRegStr $0 HKCU "Software\Classes\UltimateDownloadManager.torrent\shell\open\command" ""
+    ${If} $0 == '"$INSTDIR\udm.exe" "%1"'
+      DeleteRegKey HKCU "Software\Classes\UltimateDownloadManager.torrent"
+      DeleteRegValue HKCU "Software\Classes\.torrent\OpenWithProgids" "UltimateDownloadManager.torrent"
+      ReadRegStr $0 HKCU "Software\Classes\.torrent" ""
+      ${If} $0 == "UltimateDownloadManager.torrent"
+        DeleteRegValue HKCU "Software\Classes\.torrent" ""
+      ${EndIf}
+    ${EndIf}
+    ReadRegStr $0 HKCU "Software\Classes\SystemFileAssociations\.txt\shell\UltimateDownloadManager\command" ""
+    ${If} $0 == '"$INSTDIR\udm.exe" --grab-file "%1"'
+      DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.txt\shell\UltimateDownloadManager"
+    ${EndIf}
+  ${EndIf}
+!macroend

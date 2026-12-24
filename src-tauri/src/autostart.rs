@@ -6,8 +6,8 @@ const VALUE: &str = "UltimateDownloadManager";
 
 /// Turn it on or off to match the setting (called at start and when settings are saved).
 pub fn apply(on: bool) {
-    // Portable mode writes nothing to the registry.
-    if on && udm_ipc::portable_dir().is_some() {
+    // Portable mode writes nothing to the registry (an installed copy's entry is not its to remove).
+    if udm_ipc::portable_dir().is_some() {
         return;
     }
     #[cfg(windows)]

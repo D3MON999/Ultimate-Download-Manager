@@ -6,7 +6,8 @@
   import Icon from "$lib/Icon.svelte";
   import Logo from "$lib/Logo.svelte";
   import DetailsTabs from "$lib/DetailsTabs.svelte";
-  import SplitView from "$lib/SplitView.svelte";
+  import Shelf, { groups } from "$lib/Shelf.svelte";
+  import Deck from "$lib/Deck.svelte";
   import SettingsDialog from "$lib/SettingsDialog.svelte";
   import ErrorBox from "$lib/ErrorBox.svelte";
   import { friendly as friendlyError } from "$lib/errors";
@@ -46,16 +47,15 @@
   import { open as pickFolder, save as pickSave } from "@tauri-apps/plugin-dialog";
   import { onMount, tick } from "svelte";
   import { fresh } from "$lib/fresh";
-  import SpeedPill from "$lib/SpeedPill.svelte";
   import FloatWindow from "$lib/FloatWindow.svelte";
 
   type Cat = { id: string; label: string; icon: IconName; match: (r: Row) => boolean };
 
   const categories: Cat[] = [
-    { id: "all", label: "All downloads", icon: "all", match: () => true },
+    { id: "all", label: "Everything", icon: "all", match: () => true },
     { id: "active", label: "Downloading", icon: "active", match: (r) => r.state === "downloading" },
     { id: "queued", label: "Queued", icon: "queue", match: (r) => r.state === "queued" },
-    { id: "stopped", label: "Paused & failed", icon: "stopped", match: (r) => r.state === "paused" || r.state === "failed" },
+    { id: "stopped", label: "Stopped", icon: "stopped", match: (r) => r.state === "paused" || r.state === "failed" },
     { id: "done", label: "Finished", icon: "done", match: (r) => r.state === "done" },
     { id: "video", label: "Video", icon: "video", match: (r) => r.category === "video" },
     { id: "music", label: "Music", icon: "music", match: (r) => r.category === "music" },
@@ -177,6 +177,9 @@
   }
 
   const needsCheck = (r: Row) => r.state === "failed" && (r.error ?? "").startsWith(CHECK_NEEDED);
+  // A failed download that starts again by itself in a moment can be stopped too.
+  const retrying = (r: Row) => r.state === "failed" && (r.error ?? "").includes(" · trying again in ");
+  const pausable = (r: Row) => r.state === "downloading" || r.state === "queued" || retrying(r);
   const needsYou = (r: Row) => r.state === "failed" && (r.error ?? "").startsWith(ASSIST_NEEDED);
 
   let rows = $state<Row[]>([]);
@@ -209,10 +212,6 @@
   let query = $state("");
   let paletteInput = $state<HTMLInputElement | null>(null);
 
-  const downloading = $derived(rows.filter((r) => r.state === "downloading"));
-  const totalSpeed = $derived(downloading.reduce((a, r) => a + r.speed, 0));
-  const queuedCount = $derived(rows.filter((r) => r.state === "queued").length);
-
   const actions = $derived([
     { label: "Add a link", key: "Ctrl+N", run: openAdd },
     { label: "Settings", key: "Ctrl+,", run: openSettings },
@@ -227,7 +226,7 @@
     { label: "Batch download (numbered links like file[1-20].zip)", key: "", run: () => openGrabber("https://example.com/file[1-10].zip") },
     { label: "Subscriptions (channels, playlists)", key: "", run: () => { paletteOpen = false; subsOpen = true; } },
     { label: "Set up the browser extension", key: "", run: openExtension },
-    { label: "Pause all", key: "", run: () => run(api.pause(rows.filter((r) => r.state === "downloading" || r.state === "queued").map((r) => r.id))) },
+    { label: "Pause all", key: "", run: () => run(api.pause(rows.filter(pausable).map((r) => r.id))) },
     { label: "Resume all", key: "", run: () => run(api.resume(rows.filter((r) => r.state === "paused" || r.state === "failed").map((r) => r.id))) },
     ...categories.map((c) => ({ label: `Show ${c.label.toLowerCase()}`, key: "", run: () => (active = c.id) })),
   ]);
@@ -328,7 +327,9 @@
   }
 
   // ---- settings
-  function openSettings() {
+  let settingsTab = $state("general");
+  function openSettings(tab?: unknown) {
+    settingsTab = typeof tab === "string" ? tab : "general";
     paletteOpen = false;
     settingsOpen = true;
   }
@@ -344,6 +345,9 @@
       : [],
   );
   const allCats = $derived([...categories, ...queueCats]);
+  // The side menu's kinds: those there are downloads of (and the one being looked at).
+  const kinds = $derived(categories.slice(5).filter((c) => counts[c.id] || active === c.id));
+  const title = $derived(allCats.find((c) => c.id === active)?.label ?? categories[0].label);
   async function toggleQueue(id: string) {
     if (!prefs) return;
     const next = id === "main" ? { ...prefs, main_paused: !prefs.main_paused } : { ...prefs, queues: prefs.queues.map((q) => (q.id === id ? { ...q, paused: !q.paused } : q)) };
@@ -435,11 +439,11 @@
 
 
 
-  // ---- layout: the list-and-detail one, or the table (the earlier one), switched at once
-  let layoutPref = $state<"split" | "table" | null>(null);
-  const layout = $derived(layoutPref ?? prefs?.layout ?? "split");
+  // ---- layout: the shelf of covers, or the compact list for long queues, switched at once
+  let layoutPref = $state<"shelf" | "table" | null>(null);
+  const layout = $derived(layoutPref ?? prefs?.layout ?? "shelf");
   async function switchLayout() {
-    const next = layout === "split" ? "table" : "split";
+    const next = layout === "shelf" ? "table" : "shelf";
     layoutPref = next;
     if (!inTauri || !prefs) return;
     try {
@@ -451,12 +455,12 @@
   }
 
   // ---- theme
-  let dockOn = $state(false);
-  // The Dock theme's names for the state categories (the rest keep theirs).
-  const DOCK_LABEL: Record<string, string> = { all: "Everything", active: "Arriving", queued: "Up next", stopped: "Stopped", done: "Delivered" };
   $effect(() => {
-    dockOn = applyTheme(prefs?.theme, prefs?.accent) === "dock";
+    applyTheme(prefs?.theme, prefs?.accent);
   });
+
+  // ---- the chosen download's details, above the bottom bar
+  let detailsOpen = $state(false);
 
   // ---- galleries
   let galleryOpen = $state(false);
@@ -541,6 +545,12 @@
       return sortDesc ? -c : c;
     });
   });
+  // The same downloads in the order they are on screen (the shelf groups them).
+  const order = $derived.by(() => {
+    if (layout !== "shelf") return shown;
+    const g = groups(shown);
+    return [...g.big, ...g.wait, ...g.done];
+  });
   const focused = $derived(selected.size === 1 ? rows.find((r) => selected.has(r.id)) ?? null : null);
 
   function sortBy(k: SortKey) {
@@ -553,7 +563,7 @@
 
   function select(r: Row, e: MouseEvent) {
     if (e.shiftKey && anchor != null) {
-      const ids = shown.map((x) => x.id);
+      const ids = order.map((x) => x.id);
       const [a, b] = [ids.indexOf(anchor), ids.indexOf(r.id)].sort((m, n) => m - n);
       selected = new Set(ids.slice(a, b + 1));
       return;
@@ -568,12 +578,29 @@
     anchor = r.id;
   }
 
-  /// Arrow keys move the selection through the table.
-  function moveSelection(step: number) {
-    if (!shown.length) return;
-    const ids = shown.map((x) => x.id);
+  /// Arrow keys move the selection: through the list, or across the shelf (up and down to the
+  /// nearest cover in the row above or below).
+  function moveSelection(key: string) {
+    if (!order.length) return;
+    const ids = order.map((x) => x.id);
     const at = anchor != null ? ids.indexOf(anchor) : -1;
-    const next = ids[Math.max(0, Math.min(ids.length - 1, at + step))];
+    let to = at + (key === "ArrowDown" || key === "ArrowRight" ? 1 : -1);
+    if (layout === "shelf" && at >= 0 && (key === "ArrowDown" || key === "ArrowUp")) {
+      const down = key === "ArrowDown";
+      const box = (i: number) => document.getElementById(`row-${ids[i]}`)!.getBoundingClientRect();
+      const from = box(at), mid = from.left + from.width / 2;
+      to = at;
+      let row: number | null = null, best = Infinity;
+      for (let i = at + (down ? 1 : -1); i >= 0 && i < ids.length; i += down ? 1 : -1) {
+        const b = box(i);
+        if (Math.abs(b.top - from.top) < 4) continue;
+        row ??= b.top;
+        if (Math.abs(b.top - row) > 4) break;
+        const off = Math.abs(b.left + b.width / 2 - mid);
+        if (off < best) { best = off; to = i; }
+      }
+    }
+    const next = ids[Math.max(0, Math.min(ids.length - 1, to))];
     selected = new Set([next]);
     anchor = next;
     const el = document.getElementById(`row-${next}`);
@@ -585,13 +612,7 @@
     }
   }
 
-  function onSelected(act: (ids: number[]) => Promise<unknown>) {
-    if (!selected.size) return say("Select downloads in the list first.");
-    run(act([...selected]));
-  }
-
   const statusLabel: Record<string, string> = { downloading: "Downloading", queued: "Queued", paused: "Paused", failed: "Failed", done: "Finished" };
-  const linkWord = (r: Row) => (r.kind === "torrent" ? (r.conns === 1 ? "peer" : "peers") : r.conns === 1 ? "connection" : "connections");
 
   function toggle(r: Row) {
     if (r.state === "downloading" || r.state === "queued") run(api.pause([r.id]));
@@ -630,12 +651,12 @@
     } else if (!typing && e.ctrlKey && e.key.toLowerCase() === "a") {
       e.preventDefault();
       selected = new Set(shown.map((r) => r.id));
-    } else if (!typing && (e.key === "ArrowDown" || e.key === "ArrowUp") && !addOpen && !settingsOpen && !paletteOpen) {
+    } else if (!typing && (e.key === "ArrowDown" || e.key === "ArrowUp" || (layout === "shelf" && (e.key === "ArrowLeft" || e.key === "ArrowRight"))) && !addOpen && !settingsOpen && !paletteOpen) {
       e.preventDefault();
-      moveSelection(e.key === "ArrowDown" ? 1 : -1);
+      moveSelection(e.key);
     } else if (!typing && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && selected.size) {
       e.preventDefault();
-      const first = shown.find((r) => selected.has(r.id));
+      const first = order.find((r) => selected.has(r.id));
       const box = first ? document.getElementById(`row-${first.id}`)?.getBoundingClientRect() : null;
       menu = { x: Math.min((box?.left ?? 300) + 40, innerWidth - 248), y: Math.min((box?.bottom ?? 200) - 4, innerHeight - 428) };
     } else if (!typing && e.key === "Enter" && focused?.state === "done") {
@@ -646,21 +667,23 @@
     }
   }
 
-  function stateText(r: Row): string {
-    switch (r.state) {
-      case "downloading":
-        return r.size
-          ? `${fmt.speed(r.speed)} · ${fmt.eta(r.eta) || "estimating"} left · ${r.conns} ${r.kind === "torrent" ? (r.conns === 1 ? "peer" : "peers") : r.conns === 1 ? "connection" : "connections"}`
-          : `${fmt.speed(r.speed)}`;
-      case "queued":
-        return "Queued";
-      case "paused":
-        return "Paused";
-      case "failed":
-        return r.error ?? "Failed";
-      case "done":
-        return `Finished ${fmt.when(r.finished_at)}`;
-    }
+  /// A double click: the finished file, or the download's progress window.
+  function openRow(r: Row) {
+    if (r.state !== "done") run(api.showProgress(r.id));
+    else if (r.missing) run(api.redownload([r.id]));
+    else run(api.open(r.id));
+  }
+
+  // A finished file dragged out of the list (into Explorer, a chat, an email): Windows' own drag.
+  function dragOut(r: Row, e: DragEvent) {
+    e.preventDefault();
+    if (inTauri) run(api.dragOut(r.id));
+  }
+
+  function openClear() {
+    clearWhich = clearCounts.finished ? "finished" : "failed";
+    clearDelete = false;
+    clearOpen = true;
   }
 
   /// Sample rows for previewing the layout in a plain browser (`?demo`), never inside the app.
@@ -697,11 +720,12 @@
         if (q.has("menu")) menu = { x: 700, y: 140 };
         if (q.has("clear")) clearOpen = true;
         if (q.has("settings")) settingsOpen = true;
+        if (q.has("details")) detailsOpen = true;
         if (q.get("theme") || q.get("layout") || q.has("queues") || q.has("limit"))
           prefs = {
             global_limit_kib: q.has("limit") ? 2048 : 0, slow_enabled: false, slow_from: "09:00", slow_to: "18:00", slow_limit_kib: 1024,
-            theme: q.get("theme") ?? "dock",
-            layout: q.get("layout") ?? "split",
+            theme: q.get("theme") ?? "pine",
+            layout: q.get("layout") ?? "shelf",
             queues: q.has("queues") ? [{ id: "night", name: "Tonight", parallel: 2, paused: true, from: "01:00", to: "07:00" }] : [],
           } as Settings;
       }
@@ -746,108 +770,92 @@
   <FloatWindow />
 {:else}
 
-<div class="shell" class:dropping class:split={layout === "split"} role="application"
+{#snippet cat(c: Cat)}
+  <button class="cat" class:on={active === c.id} onclick={() => (active = c.id)} aria-current={active === c.id}>
+    <Icon name={c.icon} size={18} />
+    <span>{c.label}</span>
+    {#if counts[c.id]}<em>{counts[c.id]}</em>{/if}
+  </button>
+{/snippet}
+
+<div class="shell" class:dropping role="application"
   ondragover={(e) => { e.preventDefault(); dropping = true; }}
   ondragleave={(e) => { if (e.relatedTarget == null) dropping = false; }}
   ondrop={onDrop}>
-  <header class="bar-top">
-    <div class="brand" title="Ultimate Download Manager">
-      <Logo size={24} />
-      <span class="brand-name">Ultimate Download Manager</span>
-    </div>
-
-    <div class="tools" role="toolbar" aria-label="Downloads">
-      <button class="tb primary" onclick={openAdd} title="Add a link (Ctrl+N)"><Icon name="plus" size={16} /><span>Add</span></button>
-      <button class="tb" onclick={() => openVideo("")} title="Download a video or song from a page"><Icon name="video" size={16} /><span>Video</span></button>
-      <button class="tb" onclick={() => openTorrent("")} title="Open a magnet link or .torrent file"><Icon name="magnet" size={16} /><span>Torrent</span></button>
-      <button class="tb" onclick={() => openGrabber("")} title="Paste many links and sort them into packages"><Icon name="grab" size={16} /><span>Grabber</span></button>
-      <button class="tb" onclick={() => (galleryOpen = true)} title="Download an image gallery (Instagram, Pixiv, Reddit, DeviantArt…)"><Icon name="image" size={16} /><span>Gallery</span></button>
-      <span class="sep bulk" aria-hidden="true"></span>
-      <button class="tb bulk" disabled={!selected.size} onclick={() => onSelected(api.resume)} title="Resume or retry the selected downloads"><Icon name="play" size={16} /><span>Resume</span></button>
-      <button class="tb bulk" disabled={!selected.size} onclick={() => onSelected(api.pause)} title="Pause the selected downloads"><Icon name="pause" size={16} /><span>Pause</span></button>
-      <button class="tb bulk" disabled={!selected.size} onclick={() => (removeIds = [...selected])} title="Remove the selected downloads (Delete)"><Icon name="trash" size={16} /><span>Remove</span></button>
-      <span class="sep" aria-hidden="true"></span>
-      <button class="tb" onclick={openSettings} title="Download hours, speed limits, what to do when done"><Icon name="clock" size={16} /><span>Scheduler</span></button>
-      <button class="tb" onclick={() => openCheck("")} title="Pass a site's browser check once, then download fast"><Icon name="link" size={16} /><span>Site check</span></button>
-    </div>
-
-    <label class="filter">
-      <Icon name="search" size={14} />
-      <input bind:value={filter} placeholder="Filter downloads" spellcheck="false" autocomplete="off" aria-label="Filter downloads by name or address"
-        onkeydown={(e) => e.key === "Escape" && (filter = "")} />
-      {#if filter}<button class="clear" onclick={() => (filter = "")} aria-label="Clear the filter"><Icon name="close" size={12} /></button>{/if}
-    </label>
-    <button class="tb icon-only" onclick={switchLayout} title={layout === "split" ? "Switch to the table layout" : "Switch to the list-and-detail layout"} aria-label="Switch layout"><Icon name={layout === "split" ? "queue" : "layers"} size={16} /></button>
-    <button class="tb icon-only" onclick={openPalette} title="All actions (Ctrl+K)" aria-label="All actions (Ctrl+K)"><kbd>Ctrl K</kbd></button>
-  </header>
-
-  <aside class="rail" aria-label="Categories">
-    <div class="rail-group">
-      {#each categories as c, i (c.id)}
-        {#if i === 5}<div class="rail-label">{dockOn ? "Kinds" : "Type"}</div>{/if}
-        <button class="cat" class:on={active === c.id} onclick={() => (active = c.id)} aria-current={active === c.id}>
-          <Icon name={c.icon} size={16} />
-          <span>{(dockOn ? DOCK_LABEL[c.id] ?? c.label : c.label)}</span>
-          {#if counts[c.id]}<em>{counts[c.id]}</em>{/if}
-        </button>
-      {/each}
-      {#if queueCats.length}
-        <div class="rail-label">Queues</div>
-        {#each queueList as q (q.id)}
+  <aside class="rail">
+    <div class="views">
+    <div class="brand"><Logo size={28} /><span>Ultimate Download<br />Manager</span></div>
+    <nav aria-label="Downloads">
+      {#each categories.slice(0, 5) as c (c.id)}{@render cat(c)}{/each}
+    </nav>
+    {#if queueCats.length}
+      <h2>Queues</h2>
+      <nav aria-label="Queues">
+        {#each queueList as q, i (q.id)}
           <div class="qrow">
-            <button class="cat" class:on={active === `queue:${q.id}`} onclick={() => (active = `queue:${q.id}`)} aria-current={active === `queue:${q.id}`}>
-              <Icon name="queue" size={16} />
-              <span>{q.name}</span>
-              {#if counts[`queue:${q.id}`]}<em>{counts[`queue:${q.id}`]}</em>{/if}
-            </button>
+            {@render cat(queueCats[i])}
             <button class="qtoggle" onclick={() => toggleQueue(q.id)} title={q.paused ? `Start ${q.name}` : `Stop ${q.name}`} aria-label={q.paused ? `Start ${q.name}` : `Stop ${q.name}`}><Icon name={q.paused ? "play" : "pause"} size={14} /></button>
           </div>
         {/each}
-      {/if}
+      </nav>
+    {/if}
+    {#if kinds.length}
+      <h2>Kinds</h2>
+      <nav aria-label="Kinds">{#each kinds as c (c.id)}{@render cat(c)}{/each}</nav>
+    {/if}
     </div>
-    <div class="rail-group foot">
-      <button class="cat" onclick={() => { clearWhich = clearCounts.finished ? "finished" : "failed"; clearDelete = false; clearOpen = true; }}><Icon name="trash" size={16} /><span>Clear list</span></button>
-      <button class="cat" onclick={() => (subsOpen = true)}><Icon name="bell" size={16} /><span>Subscriptions</span></button>
-      <button class="cat" onclick={openExtension}><Icon name="link" size={16} /><span>Browser extension</span></button>
-      <button class="cat" onclick={openSettings}><Icon name="settings" size={16} /><span>Settings</span></button>
+    <nav class="foot" aria-label="Tools">
+      <button class="cat" onclick={openPalette}><Icon name="search" size={18} /><span>All actions</span><kbd>Ctrl K</kbd></button>
+      <button class="cat" onclick={() => openSettings("schedule")} title="Download hours, speed limits, what to do when done"><Icon name="clock" size={18} /><span>Scheduler</span></button>
+      <button class="cat" onclick={() => openCheck("")} title="Pass a site's browser check once, then download fast"><Icon name="link" size={18} /><span>Site check</span></button>
+      <button class="cat" onclick={() => (subsOpen = true)}><Icon name="bell" size={18} /><span>Subscriptions</span></button>
+      <button class="cat" onclick={openExtension}><Icon name="layers" size={18} /><span>Browser extension</span></button>
+      <button class="cat" onclick={openSettings}><Icon name="settings" size={18} /><span>Settings</span></button>
+    </nav>
+    <div class="facts">
+      {#if prefs?.adapter}<span title="Downloads only use this network connection">Network: {prefs.adapter}</span>{/if}
+      {#if prefs?.schedule_enabled}<span>Download hours {prefs.schedule_start}–{prefs.schedule_stop}</span>{/if}
+      <span title={built ? `This build was made ${new Date(built * 1000).toLocaleString()}` : undefined}>Version {inTauri ? version : appVersion}</span>
     </div>
   </aside>
 
   <main class="main">
-    {#if layout === "split"}
-      <SplitView
-        rows={shown}
-        all={rows}
-        {selected}
-        {focused}
-        onselect={select}
-        oncontext={openMenu}
-        {needsCheck}
-        {needsYou}
-        filtering={!!filter.trim()}
-        dock={dockOn}
-        acts={{ run, say, toggle, remove: (ids) => (removeIds = ids), add: openAdd, extension: openExtension }} />
+    <header>
+      <h1>{title}</h1>
+      <button class="tb" onclick={() => openVideo("")} title="Download a video or song from a page" aria-label="Video"><Icon name="video" size={18} /><span>Video</span></button>
+      <button class="tb" onclick={() => openTorrent("")} title="Open a magnet link or .torrent file" aria-label="Torrent"><Icon name="magnet" size={18} /><span>Torrent</span></button>
+      <button class="tb" onclick={() => openGrabber("")} title="Paste many links and sort them into packages" aria-label="Grabber"><Icon name="grab" size={18} /><span>Grabber</span></button>
+      <button class="tb" onclick={() => (galleryOpen = true)} title="Download an image gallery (Instagram, Pixiv, Reddit, DeviantArt…)" aria-label="Gallery"><Icon name="image" size={18} /><span>Gallery</span></button>
+      <label class="filter" class:full={!!filter} title="Search by name, address or #tag">
+        <Icon name="search" size={18} />
+        <input bind:value={filter} placeholder="Search" spellcheck="false" autocomplete="off" aria-label="Search by name, address or #tag"
+          onkeydown={(e) => e.key === "Escape" && (filter = "")} />
+        {#if filter}<button class="clear" onclick={() => (filter = "")} aria-label="Clear the search"><Icon name="close" size={14} /></button>{/if}
+      </label>
+      <button class="tb icon-only" onclick={switchLayout} title={layout === "shelf" ? "Show as a compact list" : "Show as covers"} aria-label={layout === "shelf" ? "Show as a compact list" : "Show as covers"}><Icon name={layout === "shelf" ? "queue" : "all"} size={18} /></button>
+      <button class="tb primary" onclick={openAdd} title="Add a link (Ctrl+N)"><Icon name="plus" size={18} />Add a link</button>
+    </header>
+
+    {#if shown.length === 0}
+      <div class="empty">
+        {#if filter}
+          <p>No downloads match “{filter}”</p>
+          <button class="btn" onclick={() => (filter = "")}>Clear the search</button>
+        {:else if rows.length}
+          <p>No downloads here right now</p>
+          <button class="btn" onclick={() => (active = "all")}>Show everything</button>
+        {:else}
+          <p>Your downloads will stand here. Add a link, or click a download in your browser once the extension is set up.</p>
+          <button class="btn primary" onclick={openAdd}><Icon name="plus" size={18} />Add a link</button>
+          <button class="btn" onclick={openExtension}><Icon name="app" size={18} />Set up the browser extension</button>
+        {/if}
+      </div>
+    {:else if layout === "shelf"}
+      <div class="scroll">
+        <Shelf rows={shown} {selected} onselect={select} oncontext={openMenu} onopen={openRow} ondragout={dragOut} onclear={openClear} {needsCheck} {needsYou} />
+      </div>
     {:else}
     <div class="table-wrap" bind:this={tableWrap} bind:clientHeight={tableH} onscroll={(e) => (tableTop = e.currentTarget.scrollTop)}>
-      {#if shown.length === 0}
-        <div class="empty">
-          <Icon name="down" size={26} />
-          {#if filter}
-            <b>No downloads match “{filter}”</b>
-            <span>Clear the filter or pick another category</span>
-          {:else if rows.length}
-            <b>Nothing in {allCats.find((c) => c.id === active)?.label.toLowerCase()}</b>
-            <span>Pick another category on the left</span>
-          {:else}
-            <b>No downloads yet</b>
-            <span>Press <kbd>Ctrl N</kbd> to add a link, or click a download in the browser once the extension is set up</span>
-            <div class="empty-acts">
-              <button class="btn primary" onclick={openAdd}><Icon name="plus" size={14} />Add a link</button>
-              <button class="btn" onclick={openExtension}><Icon name="link" size={14} />Set up the browser extension</button>
-            </div>
-          {/if}
-        </div>
-      {:else}
         <table class="grid" role="grid" aria-label="Downloads" aria-multiselectable="true">
           <colgroup>
             <col class="c-name" /><col class="c-size" /><col class="c-prog" /><col class="c-speed" /><col class="c-eta" /><col class="c-status" /><col class="c-acts" />
@@ -873,12 +881,12 @@
                 class="r {r.state}"
                 class:fresh={fresh(r.id)}
                 draggable={r.state === "done" && !r.missing}
-                ondragstart={(e) => { e.preventDefault(); if (inTauri) run(api.dragOut(r.id)); }}
+                ondragstart={(e) => dragOut(r, e)}
                 class:sel={selected.has(r.id)}
                 aria-selected={selected.has(r.id)}
                 onclick={(e) => select(r, e)}
                 oncontextmenu={(e) => openMenu(r, e)}
-                ondblclick={() => (r.state === "done" ? run(api.open(r.id)) : run(api.showProgress(r.id)))}>
+                ondblclick={() => openRow(r)}>
                 <td class="name">
                   <span class="ficon"><Icon name={catIcon[r.category] ?? "file"} size={15} /></span>
                   <span class="nm" title={r.file ?? r.url}>{r.display}</span>
@@ -916,91 +924,38 @@
             {#if win.after}<tr class="spacer" style="height:{win.after}px" aria-hidden="true"><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>{/if}
           </tbody>
         </table>
-      {/if}
     </div>
+    {/if}
 
     {#if focused}
       {@const r = focused}
-      {@const pct = fmt.percent(r.done, r.size)}
-      <section class="drawer" aria-label="Details of {r.display}">
-        <div class="drawer-head">
-          <span class="ficon big"><Icon name={catIcon[r.category] ?? "file"} size={18} /></span>
-          <div class="drawer-title">
-            <b title={r.display}>{r.display}</b>
-            <span class="chip {r.state}"><i aria-hidden="true"></i>{needsYou(r) ? "Needs you" : needsCheck(r) ? "Site check needed" : (statusLabel[r.state])}</span>
-            {#if r.state === "downloading"}<span class="muted mono">{fmt.speed(r.speed)} · {r.conns} {linkWord(r)}</span>{/if}
-          </div>
-          <div class="drawer-acts">
-            {#if r.state === "downloading" || r.state === "queued"}
-              <button class="btn" onclick={() => run(api.pause([r.id]))}><Icon name="pause" size={14} />Pause</button>
-            {:else if r.state === "paused" || r.state === "failed"}
-              <button class="btn" onclick={() => run(api.resume([r.id]))}><Icon name={r.state === "failed" ? "retry" : "play"} size={14} />{r.state === "failed" ? "Retry" : "Resume"}</button>
-            {:else if r.missing}
-              <button class="btn primary" onclick={() => run(api.redownload([r.id]))} title="The file was moved or deleted since it was saved"><Icon name="retry" size={14} />Download again</button>
-            {:else}
-              <button class="btn primary" onclick={() => run(api.open(r.id))}><Icon name="open" size={14} />Open</button>
-            {/if}
-            {#if r.state !== "done" && r.done > 0 && (r.category === "video" || r.category === "music" || r.kind === "torrent")}
-              <button class="btn" onclick={() => run(api.preview(r.id))} title="Watch what has arrived so far in VLC"><Icon name="eye" size={14} />Preview</button>
-            {/if}
-            <button class="btn" onclick={() => run(api.reveal(r.id))}><Icon name="folder" size={14} />Folder</button>
-            <button class="btn danger" onclick={() => (removeIds = [r.id])}><Icon name="trash" size={14} />Remove</button>
-          </div>
+      {#if needsYou(r)}
+        <div class="fix" role="alert">
+          <span>This file host wants you to wait for its timer or solve a captcha. Do that in a browser window; the app takes the file from there.</span>
+          <button class="btn primary" onclick={() => run(api.assist(r.id))}><Icon name="link" size={16} />Get it in a browser window</button>
         </div>
-
-        {#if needsYou(r)}
-          <div class="fix" role="alert">
-            <span>This file host wants you to wait for its timer or solve a captcha. Do that in a browser window; Ultimate Download Manager takes the file from there with every connection.</span>
-            <button class="btn primary" onclick={() => run(api.assist(r.id))}><Icon name="link" size={14} />Get it in a browser window</button>
-          </div>
-        {:else if needsCheck(r)}
-          <div class="fix" role="alert">
-            <span>This site wants a browser check before it lets the download through.</span>
-            <button class="btn primary" onclick={() => { run(api.siteCheck(r.url)); say("Pass the check in the new window. Ultimate Download Manager continues by itself."); }}><Icon name="link" size={14} />Pass site check</button>
-            <button class="btn" onclick={() => run(api.browserDownload(r.id))}><Icon name="down" size={14} />Download in a browser window</button>
-          </div>
-        {:else if r.state === "failed" && r.error}
-          <ErrorBox row={r} onsay={say} onsettings={openSettings} />
-        {/if}
-
-        <div class="drawer-bar" aria-hidden="true">
-          <i style="width:{r.state === 'done' ? 100 : (pct ?? 0)}%" class:indet={pct == null && r.state === "downloading"}></i>
+      {:else if needsCheck(r)}
+        <div class="fix" role="alert">
+          <span>This site wants a browser check before it lets the download through.</span>
+          <button class="btn primary" onclick={() => { run(api.siteCheck(r.url)); say("Pass the check in the new window. The download continues by itself."); }}><Icon name="link" size={16} />Pass site check</button>
+          <button class="btn" onclick={() => run(api.browserDownload(r.id))}><Icon name="down" size={16} />Download in a browser window</button>
         </div>
-
-        <DetailsTabs row={r} onsay={say} />
-      </section>
-    {:else if selected.size > 1}
-      <section class="drawer slim" aria-label="Selection">
-        <b>{selected.size} downloads selected</b>
-        <span class="muted">{fmt.bytes(rows.filter((r) => selected.has(r.id)).reduce((a, r) => a + (r.size ?? 0), 0))} in all</span>
-        <div class="drawer-acts">
-          <button class="btn" onclick={() => onSelected(api.resume)}><Icon name="play" size={14} />Resume</button>
-          <button class="btn" onclick={() => onSelected(api.pause)}><Icon name="pause" size={14} />Pause</button>
-          <button class="btn danger" onclick={() => (removeIds = [...selected])}><Icon name="trash" size={14} />Remove</button>
-        </div>
-      </section>
-    {/if}
+      {:else if r.state === "failed" && r.error}
+        <div class="fix"><div class="grow"><ErrorBox row={r} onsay={say} onsettings={openSettings} /></div></div>
       {/if}
+      {#if detailsOpen}
+        <section class="drawer" aria-label="Details of {r.display}"><DetailsTabs row={r} onsay={say} /></section>
+      {/if}
+    {/if}
   </main>
 
-  <footer class="statusbar" role="status" aria-live="polite" aria-atomic="true">
-    <span><i class="dot" class:on={downloading.length > 0}></i>{downloading.length} downloading</span>
-    <span>{queuedCount} queued</span>
-    <span class="grow"></span>
-    {#if prefs}
-      <span title="Downloads only use this network connection">{prefs.adapter ? `Network: ${prefs.adapter}` : "Any network"}</span>
-      <span>{prefs.schedule_enabled ? `Download hours ${prefs.schedule_start}–${prefs.schedule_stop}` : "No schedule"}</span>
-    {/if}
-    <SpeedPill speed={totalSpeed} {prefs} onsave={async (next) => {
-      try {
-        prefs = inTauri ? ((await api.saveSettings(next)) ?? next) : next;
-      } catch (e) {
-        say(String(e), true);
-      }
-    }} />
-    {#if updateFound}<button class="link" onclick={openSettings}>Update {updateFound.version} ready</button>{/if}
-    <span class="muted" title="This build was made {built ? new Date(built * 1000).toLocaleString() : ''}">{inTauri ? `v${version}${built ? ` · ${new Date(built * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" })} ${new Date(built * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}` : ""}` : `v${appVersion}`}</span>
-  </footer>
+  <Deck all={rows} {picked} open={detailsOpen} {prefs} {pausable} {run} ontoggledetails={() => (detailsOpen = !detailsOpen)} onremove={(ids) => (removeIds = ids)} onsave={async (next) => {
+    try {
+      prefs = inTauri ? ((await api.saveSettings(next)) ?? next) : next;
+    } catch (e) {
+      say(String(e), true);
+    }
+  }} />
 </div>
 
 {#if toast}
@@ -1138,6 +1093,7 @@
 
 {#if settingsOpen}
   <SettingsDialog
+    tab={settingsTab}
     onclose={() => (settingsOpen = false)}
     onsaved={(s) => { prefs = s; layoutPref = null; }}
     {say}
@@ -1149,7 +1105,7 @@
 {#if menu}
   {@const one = picked.length === 1 ? picked[0] : null}
   {@const done = picked.filter((r) => r.state === "done")}
-  {@const running = picked.filter((r) => r.state === "downloading" || r.state === "queued")}
+  {@const running = picked.filter(pausable)}
   {@const stopped = picked.filter((r) => r.state === "paused" || r.state === "failed")}
   <div class="menu-scrim" onclick={closeMenu} oncontextmenu={(e) => { e.preventDefault(); closeMenu(); }} role="presentation"></div>
   <div class="ctx" role="menu" style="left:{menu.x}px; top:{menu.y}px">
@@ -1290,65 +1246,77 @@
 {/if}
 
 <style>
-  .shell { display: grid; grid-template-columns: 220px 1fr; grid-template-rows: 48px 1fr 28px; height: 100vh; }
+  .shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; height: 100vh; isolation: isolate; }
+  .grow { flex: 1; min-width: 0; }
   .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
   .muted { color: var(--muted); }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  kbd { font: 11px var(--mono); color: var(--muted); border: 1px solid var(--line2); border-radius: 5px; padding: 1px 5px; }
-  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--line3); }
-  .dot.on { background: var(--up); box-shadow: 0 0 0 3px var(--up-soft); }
+  kbd { font: 12px var(--mono); color: var(--muted); }
 
-  /* toolbar */
-  .bar-top { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--s3); padding: 0 var(--s3) 0 var(--s4); border-bottom: 1px solid var(--line); background: var(--card); min-width: 0; }
-  .brand { display: flex; align-items: center; gap: 9px; font-weight: 600; font-size: 13px; width: 204px; flex: none; white-space: nowrap; overflow: hidden; }
-  .brand-name { overflow: hidden; text-overflow: ellipsis; }
-  .tools { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; overflow: hidden; }
-  .tb { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--text-2); font-size: 12.5px; white-space: nowrap; transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
-  .tb:hover:not(:disabled) { background: var(--card-hover); color: var(--text); }
-  .tb.primary { background: var(--hero); color: var(--hero-text); border-color: var(--hero); height: 30px; padding: 0 12px; font-weight: 600; }
-  .tb.primary:hover { background: var(--hero); color: var(--hero-text); filter: brightness(0.92); }
-  .tb:disabled { opacity: 0.35; }
-  .tb.icon-only { padding: 0 6px; flex: none; }
-  .sep { width: 1px; height: 18px; background: var(--line2); margin: 0 6px; flex: none; }
-  .filter { display: flex; align-items: center; gap: 7px; width: 220px; flex: none; height: 30px; padding: 0 8px 0 10px; margin: 0; border: 1px solid var(--line2); border-radius: 7px; background: var(--field); color: var(--muted); }
-  .filter:focus-within { border-color: var(--line3); }
-  .filter input { flex: 1; min-width: 0; height: 100%; border: 0; outline: none; background: transparent; color: var(--text); font-size: 12.5px; }
-  .filter .clear { border: 0; background: none; color: var(--muted); display: grid; place-items: center; padding: 2px; }
-
-  /* category rail */
-  .rail { display: flex; flex-direction: column; justify-content: space-between; padding: var(--s2) 6px; border-right: 1px solid var(--line); overflow: auto; min-height: 0; background: var(--surface-low); }
-  .rail-group { display: flex; flex-direction: column; gap: 1px; }
-  .rail-group.foot { padding-top: var(--s2); margin-top: var(--s2); border-top: 1px solid var(--line); }
-  .rail-label { margin: 20px 10px 8px; font-size: 12px; color: var(--muted); }
+  /* the side menu */
+  .rail { display: flex; flex-direction: column; min-height: 0; padding: 16px 12px 12px; border-right: 1px solid var(--line); background: var(--rail); }
+  /* The downloads and kinds scroll when the window is short; the tools below stay in view. */
+  .views { flex: 1; min-height: 0; overflow: auto; }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 0 12px 16px; font-weight: 600; line-height: 20px; }
+  .rail nav { display: flex; flex-direction: column; gap: 2px; }
+  .rail nav.foot { flex: none; padding-top: 12px; }
+  .rail h2 { margin: 16px 12px 8px; font: 500 13px/16px var(--font); color: var(--muted); }
   .qrow { display: flex; align-items: center; gap: 2px; }
   .qrow .cat { flex: 1; min-width: 0; }
-  .qtoggle { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 6px; background: transparent; color: var(--muted); }
+  .qtoggle { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: var(--muted); }
   .qtoggle:hover { background: var(--card-hover); color: var(--text); }
-  .cat { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); text-align: left; font-size: 12.5px; transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+  .cat { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); text-align: left; transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
   .cat span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* Counts as small badges; the chosen category's in the accent. */
-  .cat em { font: normal 11px var(--mono); color: var(--text-2); min-width: 22px; padding: 1px 7px; border-radius: 999px; background: var(--line); text-align: center; transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
-  .cat.on em { background: var(--bar-soft); color: var(--lamp); }
+  .cat em { font-style: normal; font-variant-numeric: tabular-nums; }
   .cat:hover { background: var(--card-hover); color: var(--text); }
-  .cat.on { background: var(--card); color: var(--text); box-shadow: inset 2px 0 0 var(--text); }
+  .cat.on { background: var(--sel); color: var(--text); }
+  @media (max-height: 760px) { .cat { height: 30px; } }
+  .facts { flex: none; display: flex; flex-direction: column; gap: 2px; padding: 12px 12px 0; color: var(--muted); font-size: 12px; }
+  .facts span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* the header */
+  header { flex: none; display: flex; align-items: center; gap: 4px; padding: 20px 32px; }
+  h1 { flex: 1; min-width: 0; margin: 0; font: 600 24px/32px var(--head); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tb, .btn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; min-width: 40px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; font-weight: 500; white-space: nowrap; transition: background var(--t-fast) var(--ease); }
+  .tb:hover, .btn:hover { background: var(--card-hover); }
+  .btn { box-shadow: inset 0 0 0 1px var(--line2); padding: 0 16px; }
+  .tb.primary, .btn.primary { background: var(--hero); color: var(--hero-text); box-shadow: none; }
+  .tb.primary { margin-left: 8px; padding: 0 16px 0 12px; }
+  .tb.primary:hover, .btn.primary:hover { filter: brightness(0.92); }
+  .tb.primary:active, .btn:active { transform: scale(0.97); }
+  .filter { flex: none; display: flex; align-items: center; gap: 8px; width: 180px; height: 40px; margin: 0 4px; padding: 0 11px; border-radius: 8px; background: var(--field); box-shadow: inset 0 0 0 1px var(--line2); color: var(--muted); font-size: 14px; }
+  .filter:focus-within { box-shadow: inset 0 0 0 2px var(--focus); }
+  .filter > :global(svg) { flex: none; }
+  .filter input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; background: transparent; color: var(--text); }
+  .filter input::placeholder { color: var(--muted); opacity: 1; }
+  .filter .clear { flex: none; width: 24px; height: 24px; margin-right: -4px; border: 0; background: none; color: var(--muted); display: grid; place-items: center; padding: 0; }
+  @media (max-width: 1240px) {
+    .tb:not(.primary) span { display: none; }
+    /* Only the magnifier until it is used. */
+    .filter:not(:focus-within, .full) { width: 40px; background: transparent; box-shadow: none; color: var(--text); cursor: pointer; }
+    .filter:not(:focus-within, .full) input { opacity: 0; }
+    .filter:not(:focus-within, .full):hover { background: var(--card-hover); }
+  }
 
   /* main: table + drawer */
   .main { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
-  .table-wrap { flex: 1; min-height: 0; overflow: auto; }
-  .grid { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: 12.5px; }
-  .c-size { width: 150px; } .c-prog { width: 170px; } .c-speed { width: 96px; } .c-eta { width: 84px; } .c-status { width: 132px; } .c-acts { width: 80px; }
+  .scroll { flex: 1; min-height: 0; overflow: auto; }
+  .table-wrap { flex: 1; min-height: 0; overflow: auto; padding: 0 20px 12px; }
+  .grid { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: 13px; }
+  .c-size { width: 172px; } .c-prog { width: 170px; } .c-speed { width: 96px; } .c-eta { width: 96px; } .c-status { width: 132px; } .c-acts { width: 80px; }
   .grid thead th { position: sticky; top: 0; z-index: 1; height: 32px; padding: 0; background: var(--bg); border-bottom: 1px solid var(--line2); text-align: left; font-weight: 500; }
-  .grid th button { width: 100%; height: 32px; padding: 0 12px; border: 0; background: none; color: var(--muted); font-size: 11.5px; letter-spacing: 0.04em; text-align: inherit; display: flex; align-items: center; gap: 4px; }
+  .grid th button { width: 100%; height: 32px; padding: 0 12px; border: 0; background: none; color: var(--muted); font-size: 12px; text-align: inherit; display: flex; align-items: center; gap: 4px; }
   .grid th.num button { justify-content: flex-end; }
   .grid th button:hover { color: var(--text); }
   .grid th[aria-sort="ascending"] button, .grid th[aria-sort="descending"] button { color: var(--text); }
-  .arrow { font-size: 10px; }
+  .arrow { font-size: 12px; }
   .grid td { height: 36px; padding: 0 12px; border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); }
   .grid td.num { text-align: right; }
   .r { cursor: default; transition: background var(--t-fast) var(--ease); }
   .r:hover td { background: var(--card-hover); }
   .r.sel td { background: var(--sel); }
-  .r.sel td:first-child { box-shadow: inset 2px 0 0 var(--text); }
+  .r.sel td:first-child { border-radius: 8px 0 0 8px; }
+  .r.sel td:last-child { border-radius: 0 8px 8px 0; }
   .name { display: flex; align-items: center; gap: 9px; }
   .grid td.name { display: table-cell; }
   .name .ficon { display: inline-grid; vertical-align: middle; margin-right: 9px; }
@@ -1363,8 +1331,8 @@
   .r.failed .pbar i { background: var(--st-fail); }
   .r.fresh { animation: udm-row-in var(--t-enter) var(--ease-enter) both; }
   .pbar i.indet, .drawer-bar i.indet { opacity: 0.45; animation: pulse 1.2s ease-in-out infinite; }
-  .pct { display: inline-block; width: 46px; text-align: right; vertical-align: middle; font-size: 11.5px; color: var(--muted); }
-  .chip { display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0; border: 0 !important; border-radius: 0; border-color: var(--line2); font-size: 11.5px; color: var(--text-2); }
+  .pct { display: inline-block; width: 46px; text-align: right; vertical-align: middle; font-size: 12px; color: var(--muted); }
+  .chip { display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0; border: 0 !important; border-radius: 0; border-color: var(--line2); font-size: 12px; color: var(--text-2); }
   .chip i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
   .chip.downloading { color: var(--st-active); }
   .chip.downloading i { background: var(--st-active); }
@@ -1379,47 +1347,15 @@
   .r:hover .acts button, .r.sel .acts button, .acts button:focus-visible { opacity: 1; }
   .acts button:hover { background: var(--line2); color: var(--text); }
 
-  .empty { height: 100%; display: grid; place-items: center; align-content: center; gap: 8px; padding: var(--s6); color: var(--muted); text-align: center; }
-  .empty b { color: var(--text); font-weight: 600; font-size: 15px; }
-  .empty-acts { display: flex; gap: var(--s2); margin-top: var(--s2); }
+  .empty { flex: 1; padding: 28px 32px; }
+  .empty p { margin: 0 0 16px; max-width: 60ch; }
+  .empty .btn { margin-right: 8px; }
 
-  .btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 7px; border: 1px solid var(--line2); background: transparent; color: var(--text-2); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
-  .btn:hover { border-color: var(--line3); color: var(--text); }
-  .btn.primary { height: 30px; padding: 0 12px; background: var(--hero); color: var(--hero-text); border-color: var(--hero); }
-  .btn.danger { color: var(--down); border-color: color-mix(in srgb, var(--down) 35%, transparent); }
+  .drawer { flex: none; height: clamp(220px, 40vh, 440px); display: flex; flex-direction: column; overflow: hidden; padding: 12px 32px 16px; border-top: 1px solid var(--line2); background: var(--card); animation: fade var(--t-fast) var(--ease); }
+  .fix { flex: none; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 32px; border-top: 1px solid var(--line2); background: var(--card); color: var(--text-2); }
+  .fix > span { flex: 1; min-width: 240px; }
 
-  .drawer { flex: none; border-top: 1px solid var(--line2); background: var(--card); padding: var(--s3) var(--s4); display: flex; flex-direction: column; gap: var(--s3); height: clamp(260px, 44vh, 520px); overflow: hidden; animation: fade var(--t-fast) var(--ease); }
-  .drawer.slim { height: auto; }
-  .drawer-title .muted { font-size: 12px; white-space: nowrap; }
-  .drawer.slim { flex-direction: row; align-items: center; gap: var(--s3); }
-  .drawer-head { display: flex; align-items: center; gap: var(--s3); min-width: 0; }
-  .drawer-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s2); }
-  .drawer-title b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
-  .drawer-acts { display: flex; gap: 6px; flex: none; margin-left: auto; }
-  .drawer-bar { height: 4px; border-radius: 3px; background: var(--line2); overflow: hidden; }
-  .fix { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--line2); border-radius: 8px; font-size: 12.5px; color: var(--text-2); }
-  .fix span { flex: 1; min-width: 200px; }
-  .fix.bad { color: var(--down); border-color: color-mix(in srgb, var(--down) 35%, transparent); user-select: text; }
-
-  /* status bar */
   .shell.dropping::after { content: "Drop links or a .torrent file to add them"; position: fixed; inset: 12px; display: grid; place-items: center; border: 2px dashed var(--text-2); border-radius: 16px; background: color-mix(in srgb, var(--bg) 80%, transparent); color: var(--text); font-size: 16px; pointer-events: none; z-index: 50; }
-  /* The list-and-detail layout is larger all round (the table keeps its compact sizes). */
-  .shell.split { grid-template-columns: 240px 1fr; grid-template-rows: 60px 1fr 32px; }
-  .shell.split .bar-top { gap: var(--s4); padding: 0 var(--s4) 0 var(--s5); }
-  .shell.split .brand { width: 212px; font-size: 14.5px; gap: 11px; }
-  .shell.split .tb { height: 36px; padding: 0 12px; font-size: 14px; border-radius: 8px; gap: 8px; }
-  .shell.split .tb.primary { height: 36px; padding: 0 16px; font-weight: 500; }
-  .shell.split .tb.icon-only { padding: 0 8px; }
-  .shell.split .filter { height: 36px; width: 260px; font-size: 14px; border-radius: 8px; }
-  .shell.split .filter input { font-size: 14px; }
-  .shell.split .rail { padding: 12px 8px; }
-  .shell.split .cat { height: 36px; font-size: 14px; gap: 12px; padding: 0 12px; border-radius: 8px; }
-  .shell.split .cat em { font-size: 12px; }
-  .shell.split .rail-label { font-size: 12px; margin: 24px 12px 8px; }
-  .shell.split .statusbar { font-size: 12.5px; }
-  .shell.split .bulk { display: none; }
-  .shell.split .brand { width: auto; min-width: 0; max-width: 240px; font-size: 14px; font-weight: 500; }
-  @media (min-width: 1200px) { .shell.split .tb:not(.primary) span { display: inline; } }
   .menu-scrim { position: fixed; inset: 0; z-index: 60; }
   .ctx { position: fixed; z-index: 61; min-width: 240px; padding: 5px; border-radius: 12px; background: var(--card); border: 1px solid var(--line2); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45); animation: fade var(--t-fast) var(--ease); }
   .ctx button { width: 100%; display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border: 0; border-radius: 8px; background: none; color: var(--text-2); font-size: 13.5px; text-align: left; }
@@ -1428,32 +1364,19 @@
   .ctx button.danger { color: var(--down); }
   .ctx hr { border: 0; border-top: 1px solid var(--line); margin: 4px 2px; }
   .clr { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; }
-  input[type="radio"] { width: 16px; height: 16px; margin: 0; accent-color: var(--text); }
-  .ask-bar { position: fixed; left: 50%; bottom: 46px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 12px; max-width: min(760px, calc(100vw - 32px)); padding: 10px 12px 10px 16px; border: 1px solid var(--line3); border-radius: 12px; background: var(--card); box-shadow: 0 12px 34px rgba(0, 0, 0, 0.4); font-size: 13.5px; color: var(--text-2); }
+  input[type="radio"] { width: 16px; height: 16px; margin: 0; accent-color: var(--hero); }
+  .ask-bar { position: fixed; left: 50%; bottom: 108px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 12px; max-width: min(760px, calc(100vw - 32px)); padding: 10px 12px 10px 16px; border: 1px solid var(--line3); border-radius: 12px; background: var(--card); box-shadow: 0 12px 34px rgba(0, 0, 0, 0.4); font-size: 13.5px; color: var(--text-2); }
   .ask-bar span { flex: 1; }
   .grid tr.spacer td { padding: 0; border: 0; height: inherit; }
-  .statusbar { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--s4); padding: 0 var(--s4); border-top: 1px solid var(--line); background: var(--card); color: var(--text-2); font-size: 11.5px; white-space: nowrap; overflow: visible; position: relative; z-index: 5; }
-  .statusbar span { display: inline-flex; align-items: center; gap: 6px; }
-  .statusbar .grow { flex: 1; }
-  .statusbar .link { border: 0; background: none; padding: 0; color: var(--up); font-size: 11.5px; text-decoration: underline; }
-
-  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); padding: 10px 16px; border-radius: 10px; background: var(--hero); color: var(--hero-text); font-weight: 500; box-shadow: 0 10px 40px rgba(0,0,0,.6); animation: rise var(--t-base) var(--ease); max-width: min(640px, 90vw); }
-  .toast.bad { background: var(--down); color: #fff; }
+  .toast { position: fixed; z-index: 70; bottom: 108px; left: 50%; transform: translateX(-50%); padding: 10px 16px; border-radius: 10px; background: var(--hero); color: var(--hero-text); font-weight: 500; box-shadow: 0 10px 40px rgba(0,0,0,.6); animation: rise var(--t-base) var(--ease); max-width: min(640px, 90vw); }
+  .toast.bad { background: var(--down); color: var(--bg); }
 
   @keyframes fade { from { opacity: 0; } }
   @keyframes rise { from { opacity: 0; transform: translate(-50%, 8px); } }
   @keyframes pulse { 50% { opacity: 0.15; } }
 
-  @media (max-width: 1480px) {
-    .tb:not(.primary) span { display: none; }
+  @media (max-width: 1240px) {
     .c-eta, .grid th:nth-child(5), .grid td:nth-child(5) { display: none; }
-  }
-  @media (max-width: 900px) {
-    .shell { grid-template-columns: 52px 1fr; }
-    .brand { width: auto; }
-    .brand-name, .cat span, .cat em, .rail-label { display: none; }
-    .filter { width: 150px; }
-    .c-size { width: 132px; }
-    .c-prog { width: 130px; }
+    .c-size { width: 172px; } .c-prog { width: 140px; }
   }
 </style>

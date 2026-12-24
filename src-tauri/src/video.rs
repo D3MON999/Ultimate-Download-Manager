@@ -36,6 +36,9 @@ pub struct VideoOpts {
     /// Also save each chapter as a file of its own.
     #[serde(default)]
     pub chapters: bool,
+    /// The page's picture of it, for its cover in the main window until the file is there.
+    #[serde(default)]
+    pub thumbnail: Option<String>,
 }
 
 impl VideoOpts {
@@ -77,7 +80,10 @@ pub fn status() -> ToolsStatus {
 }
 
 fn net() -> udm_engine::Options {
-    udm_tools::net(udm_engine::Proxy::System)
+    let shared = crate::scheduler::net();
+    // No proxy of the person's: Windows', which a company's network may need.
+    let proxy = if shared.proxy == udm_engine::Proxy::None { udm_engine::Proxy::System } else { shared.proxy };
+    udm_engine::Options { route: shared.route, ..udm_tools::net(proxy) }
 }
 
 /// Retry a tool install a few times: GitHub's release servers drop the odd connection.

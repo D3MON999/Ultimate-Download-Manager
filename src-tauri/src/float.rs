@@ -10,12 +10,13 @@ pub const LABEL: &str = "float";
 const W: f64 = 236.0;
 const H: f64 = 52.0;
 
-/// Show or close the floating window to match the setting.
+/// Show or close the floating window to match the setting. On its own thread: Windows freezes the
+/// app when a command opens a window itself.
 pub fn apply(app: &AppHandle, on: bool) {
-    let open = app.get_webview_window(LABEL);
-    match (on, open) {
+    let app = app.clone();
+    std::thread::spawn(move || match (on, app.get_webview_window(LABEL)) {
         (true, None) => {
-            if let Err(e) = build(app) {
+            if let Err(e) = build(&app) {
                 tracing::warn!(target: "udm", "floating window: {e}");
             }
         }
@@ -23,7 +24,7 @@ pub fn apply(app: &AppHandle, on: bool) {
             let _ = w.close();
         }
         _ => {}
-    }
+    });
 }
 
 fn build(app: &AppHandle) -> Result<(), String> {

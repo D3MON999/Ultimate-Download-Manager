@@ -104,10 +104,10 @@
   function demoRow(): Row {
     demoDone = Math.min(2_097_152_000, demoDone + 9_000_000);
     return {
-      id, url: "https://fuckingfast.co/tse0e990adkj#Hozy_--_fitgirl-repacks.site_--_.part1.rar", name: null, dir: "D:\\Downloads\\Compressed",
-      file: "D:\\Downloads\\Compressed\\Hozy_--_fitgirl-repacks.site_--_.part1.rar", size: 2_097_152_000, done: demoDone,
+      id, url: "https://files.example.com/photos-backup.part1.rar", name: null, dir: "D:\\Downloads\\Compressed",
+      file: "D:\\Downloads\\Compressed\\photos-backup.part1.rar", size: 2_097_152_000, done: demoDone,
       state: "downloading", error: null, category: "archives", referer: null, created_at: 0, finished_at: null, kind: "file",
-      display: "Hozy_--_fitgirl-repacks.site_--_.part1.rar", speed: 18_400_000, eta: 70, conns: 8,
+      display: "photos-backup.part1.rar", speed: 18_400_000, eta: 70, conns: 8,
     } as Row;
   }
   function demoDetails(): Details {
@@ -200,7 +200,7 @@
   .ficon.ok { color: var(--up); border-color: color-mix(in srgb, var(--up) 40%, transparent); }
   .what { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .what b { font-size: 14.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .status { font-size: 12.5px; color: var(--muted); }
+  .status { font-size: 13px; color: var(--muted); }
   .good { color: var(--up); }
   .bad { color: var(--down); }
   .big { display: flex; align-items: center; gap: 12px; margin: 16px 0 6px; }
@@ -212,19 +212,19 @@
   .pc { width: 58px; text-align: right; font-size: 14px; font-weight: 600; }
   .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
   .facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 16px; margin: 10px 0 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
-  .facts dt { font-size: 11px; color: var(--muted); letter-spacing: 0.03em; }
+  .facts dt { font-size: 12px; color: var(--muted); }
   .facts dd { margin: 2px 0 0; font-size: 13px; color: var(--text); }
   .facts .wide { grid-column: 1 / -1; }
-  .lb { color: var(--muted); font-size: 11px; margin: 12px 0 5px; letter-spacing: 0.03em; }
+  .lb { color: var(--muted); font-size: 12px; margin: 12px 0 5px; }
   .segmap { display: flex; gap: 2px; height: 14px; }
   .segmap span { background: var(--line2); border-radius: 2px; overflow: hidden; min-width: 2px; }
   .segmap i { display: block; height: 100%; background: var(--bar); transition: width 450ms linear; }
-  .scale { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--muted); margin-top: 3px; }
+  .scale { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 3px; }
   .ebw { margin-top: 10px; }
-  .addr { margin-top: 10px; font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
+  .addr { margin-top: 10px; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
   .foot { margin-top: auto; padding-top: 14px; display: flex; gap: 8px; align-items: center; border-top: 1px solid var(--line); }
   .grow { flex: 1; }
-  .ask { font-size: 12.5px; color: var(--text-2); }
+  .ask { font-size: 13px; color: var(--text-2); }
   .b { height: 36px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--line2); background: transparent; color: var(--text-2); font-size: 13px; display: inline-flex; align-items: center; gap: 7px; }
   .b:hover { border-color: var(--line3); color: var(--text); }
   .b.primary { background: var(--hero); color: var(--hero-text); border-color: var(--hero); font-weight: 500; }

@@ -156,17 +156,17 @@
 </div>
 
 <style>
-  .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72); backdrop-filter: blur(4px); }
+  .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); }
   .dialog { position: fixed; left: 50%; top: 7vh; transform: translateX(-50%); width: min(760px, calc(100vw - 32px)); max-height: 86vh; overflow: auto; background: var(--card); border: 1px solid var(--line2); border-radius: var(--r-tile); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.8); padding: var(--s5); display: flex; flex-direction: column; gap: var(--s2); }
   .dialog-head { display: flex; justify-content: space-between; align-items: center; }
   h2 { margin: 0; font: 600 20px var(--head); }
   .x { border: 0; background: transparent; color: var(--muted); width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; }
-  label { color: var(--muted); font-size: 12.5px; }
+  label { color: var(--muted); font-size: 13px; }
   code { font: 12px var(--mono); background: var(--field); border: 1px solid var(--line2); border-radius: 6px; padding: 1px 6px; }
   textarea { width: 100%; padding: 12px; background: var(--field); border: 1px solid var(--line2); border-radius: 10px; color: var(--text); font: 13px var(--mono); resize: vertical; outline: none; }
   textarea:focus, input:focus { border-color: var(--text); }
   input:not([type="checkbox"]) { width: 100%; height: 40px; padding: 0 12px; background: var(--field); border: 1px solid var(--line2); border-radius: 10px; outline: none; color: var(--text); font: inherit; }
-  input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--text); margin: 0; flex: none; }
+  input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--hero); margin: 0; flex: none; }
   .pick { display: flex; gap: var(--s2); }
   .ghost, .primary { height: 36px; padding: 0 14px; border-radius: 10px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; flex: none; }
   .ghost { background: transparent; border: 1px solid var(--line2); }
@@ -180,7 +180,7 @@
   .mono { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
   .pkgs { border: 1px solid var(--line); border-radius: 10px; max-height: 44vh; overflow: auto; }
   .pkg + .pkg { border-top: 1px solid var(--line2); }
-  .ph { display: flex; align-items: center; gap: 10px; padding: 9px 12px; background: #080808; color: var(--text); cursor: pointer; }
+  .ph { display: flex; align-items: center; gap: 10px; padding: 9px 12px; background: var(--field); color: var(--text); cursor: pointer; }
   .ph b { flex: 1; font-weight: 600; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .gr { display: flex; align-items: center; gap: 10px; padding: 7px 12px 7px 26px; border-top: 1px solid var(--line); color: var(--text-2); font-size: 13px; cursor: pointer; }
   .gr.off { opacity: 0.55; }
@@ -188,7 +188,7 @@
   .st { display: grid; place-items: center; color: var(--muted); }
   .st.online { color: var(--up); }
   .st.offline { color: var(--down); }
-  .tag { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line3); color: var(--muted); }
-  .tag.bad { border-color: rgba(246, 70, 93, 0.5); color: var(--down); }
+  .tag { font-size: 12px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line3); color: var(--muted); }
+  .tag.bad { border-color: color-mix(in srgb, var(--down) 45%, transparent); color: var(--down); }
   .pnote { margin: 0 0 4px 30px; font-size: 12px; color: var(--muted); }
 </style>

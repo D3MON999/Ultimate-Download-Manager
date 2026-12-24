@@ -29,7 +29,15 @@ pub struct Accounts {
     path: PathBuf,
     list: Mutex<Vec<Stored>>,
     pub debrid: Debrid,
-    http: Mutex<Option<Arc<Http>>>,
+    /// The services' client, and the adapter and proxy it was made for.
+    http: Mutex<Option<(Network, Arc<Http>)>>,
+}
+
+type Network = (udm_engine::Route, udm_engine::Proxy);
+
+fn network() -> Network {
+    let net = crate::scheduler::net();
+    (net.route, net.proxy)
 }
 
 fn target(id: u64) -> String {
@@ -37,8 +45,7 @@ fn target(id: u64) -> String {
 }
 
 fn http() -> Result<Arc<Http>, String> {
-    let net = udm_engine::Options::default();
-    Http::new(&net, Services::default()).map(Arc::new)
+    Http::new(&crate::scheduler::net(), Services::default()).map(Arc::new)
 }
 
 pub fn service_named(name: &str) -> Option<ServiceKind> {
@@ -59,10 +66,36 @@ impl Accounts {
 
     fn http(&self) -> Result<Arc<Http>, String> {
         let mut h = self.http.lock().unwrap();
-        if h.is_none() {
-            *h = Some(http()?);
+        let now = network();
+        if let Some((made_for, http)) = h.as_ref()
+            && *made_for == now
+        {
+            return Ok(http.clone());
         }
-        Ok(h.clone().expect("set above"))
+        match http() {
+            Ok(new) => {
+                *h = Some((now, new.clone()));
+                Ok(new)
+            }
+            Err(e) => {
+                // The adapter is off: the accounts must not go on over the old connection.
+                if let Some((_, old)) = h.take() {
+                    self.debrid.set_accounts(Vec::new(), old);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// The adapter or the proxy may have changed: the accounts move to it.
+    pub async fn follow_network(&self) {
+        if self.http.lock().unwrap().as_ref().is_some_and(|(made_for, _)| *made_for == network()) {
+            return;
+        }
+        if self.http().is_ok() {
+            self.apply();
+            self.refresh().await;
+        }
     }
 
     /// Hand the accounts (with their keys from Credential Manager) to the debrid handle.

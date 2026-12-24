@@ -8101,6 +8101,7 @@ dependencies = [
  "futures",
  "hex",
  "percent-encoding",
+ "png 0.18.1",
  "reqwest 0.13.5",
  "rusqlite",
  "serde",
@@ -8128,6 +8129,7 @@ dependencies = [
  "udm-tools",
  "udm-torrent",
  "url",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
  "zip",
 ]

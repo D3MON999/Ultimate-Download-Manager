@@ -167,7 +167,7 @@
    app's mark, a mint flash when sent. */
 .pill {
   display: flex; align-items: stretch; height: 34px; border-radius: 10px;
-  background: rgba(14, 14, 17, .82); color: #f4f4f5;
+  background: rgba(17, 26, 23, .86); color: #edf4f0;
   border: 1px solid rgba(255, 255, 255, .14);
   box-shadow: 0 6px 20px rgba(0, 0, 0, .38), 0 1px 0 rgba(255, 255, 255, .06) inset;
   -webkit-backdrop-filter: blur(12px) saturate(140%); backdrop-filter: blur(12px) saturate(140%);
@@ -181,8 +181,8 @@
 .pill:hover { background: rgba(22, 22, 26, .92); border-color: rgba(255, 255, 255, .24); }
 .pill.dragging { cursor: grabbing; box-shadow: 0 12px 30px rgba(0, 0, 0, .5); transition: none; }
 .pill.dragging .go { cursor: grabbing; }
-.pill.ok { background: rgba(10, 60, 42, .9); border-color: #22c993; color: #c9fbe6; }
-.pill.err { background: rgba(70, 14, 20, .9); border-color: #ff5d6c; color: #ffd5d9; }
+.pill.ok { background: rgba(10, 60, 42, .9); border-color: #3ecf8e; color: #c9fbe6; }
+.pill.err { background: rgba(70, 14, 20, .9); border-color: #ffa48c; color: #ffd5d9; }
 button {
   /* all: unset resets box-sizing too, past the rule above: without it a menu item's 100 % width
      plus its padding ran past the menu's edge (#81). */
@@ -200,7 +200,7 @@ button:focus-visible { outline: 2px solid #ffffff; outline-offset: -2px; }
 .compact .go { padding: 0 6px; }
 .menu {
   position: absolute; min-width: 220px; padding: 5px; border-radius: 12px;
-  background: rgba(16, 16, 19, .96); color: #e9e9ec; border: 1px solid rgba(255, 255, 255, .12);
+  background: rgba(23, 34, 30, .97); color: #edf4f0; border: 1px solid rgba(255, 255, 255, .12);
   box-shadow: 0 16px 40px rgba(0, 0, 0, .5);
   -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
   font: 400 13px/1.2 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;

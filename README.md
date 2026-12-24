@@ -20,7 +20,7 @@
 <br>
 
 <p align="center">
-  <img src="assets/readme/overview.png" alt="Ultimate Download Manager with downloads arriving and a file filling in piece by piece" width="100%">
+  <img src="assets/readme/overview.png" alt="Ultimate Download Manager with a cover for each download, filling in as the file arrives" width="100%">
 </p>
 
 ## Why Ultimate Download Manager
@@ -88,7 +88,7 @@ A floating window can sit on top of everything with the speed and what is downlo
 ## Safe by design
 
 <p align="center">
-  <img src="assets/readme/settings.png" alt="Settings with downloads at once, connections and queues" width="80%">
+  <img src="assets/readme/settings.png" alt="Settings: where files go, downloads at once and connections" width="80%">
 </p>
 
 - **No tracking.** The extension talks only to the app on your computer, and the app has no telemetry: it only connects to the sites you download from.
@@ -100,7 +100,7 @@ A floating window can sit on top of everything with the speed and what is downlo
 
 ## Make it yours
 
-Choose from three themes, or match your Windows light or dark mode, pick one of ten accent colours, and switch between the list and table layouts.
+Choose from four themes, or match your Windows light or dark mode, pick one of ten accent colours, and switch between a shelf of covers and a compact list.
 
 <table>
   <tr>
@@ -108,18 +108,20 @@ Choose from three themes, or match your Windows light or dark mode, pick one of 
     <td><img src="assets/readme/theme-light.png" alt="Light theme"><p align="center">Light</p></td>
   </tr>
   <tr>
-    <td><img src="assets/readme/theme-table.png" alt="The table layout in the Dock theme"><p align="center">Table layout</p></td>
-    <td><img src="assets/readme/overview.png" alt="Dock theme"><p align="center">Dock</p></td>
+    <td><img src="assets/readme/theme-table.png" alt="The compact list in the Pine theme"><p align="center">Compact list</p></td>
+    <td><img src="assets/readme/theme-dock.png" alt="Dock theme"><p align="center">Dock</p></td>
   </tr>
 </table>
 
-Dock, the graphite theme shown at the top, is the default.
+Pine, the dark green theme shown at the top, is the default.
 
 ## Install
 
 1. Download `UltimateDownloadManager-Setup` from the [latest release](https://github.com/D3MON999/Ultimate-Download-Manager/releases/latest).
 2. Run it. Windows will show an unknown publisher warning because the app has no paid certificate, so choose **More info**, then **Run anyway**.
 3. Open Ultimate Download Manager and add the browser extension when it offers, so your downloads come to the app.
+
+The app starts with Windows, hidden beside the clock, and opens magnet links and .torrent files unless another program already does. You can turn both off in Settings.
 
 You'll need 64-bit Windows 10 or 11 and the Microsoft Edge WebView2 Runtime, which most PCs already have.
 

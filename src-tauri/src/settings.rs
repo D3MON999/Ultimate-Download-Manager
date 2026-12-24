@@ -92,7 +92,7 @@ pub struct Settings {
     pub rules: Vec<Rule>,
 
     // ---- The app
-    /// `dock` (the default), `dark` (Obsidian), `light` or `system`.
+    /// `pine` (the default), `dock`, `dark` (Obsidian), `light` or `system`.
     pub theme: String,
     /// The accent colour (`amber`, `mint`, `sky`…); empty: the theme's own.
     pub accent: String,
@@ -103,10 +103,13 @@ pub struct Settings {
     pub tray_speed: bool,
     /// Keep the computer awake while something downloads (it may sleep again once nothing does).
     pub keep_awake: bool,
-    /// Dock became the default: a settings file from before it, still on the old
-    /// default `dark`, is moved to Dock once. Missing in older files, so false there.
+    /// Dock became the default once: a file that never saw it is still on the old default `dark`.
     #[serde(default)]
     pub theme_dock_seen: bool,
+    /// Pine and the shelf layout became the default: a settings file from before them, still on
+    /// an old default, is moved to them once. Missing in older files, so false there.
+    #[serde(default)]
+    pub theme_pine_seen: bool,
     /// Start with Windows, in the notification area.
     pub autostart: bool,
     /// A sound when a download finishes.
@@ -327,21 +330,22 @@ impl Default for Settings {
             reconnect_command: String::new(),
             archive_passwords: Vec::new(),
             rules: Vec::new(),
-            theme: "dock".into(),
+            theme: "pine".into(),
             accent: String::new(),
             float_window: false,
             tray_speed: true,
             keep_awake: true,
             theme_dock_seen: true,
-            autostart: false,
+            theme_pine_seen: true,
+            autostart: true,
             sound: false,
             ask_where: true,
             ask_skip_types: Vec::new(),
             last_dirs: std::collections::HashMap::new(),
             fav_dirs: Vec::new(),
             recent_dirs: Vec::new(),
-            layout: "split".into(),
-            handle_torrents: false,
+            layout: "shelf".into(),
+            handle_torrents: true,
             txt_menu: true,
             hotkey: HOTKEY.into(),
             complete_window: true,
@@ -364,11 +368,14 @@ impl Settings {
             .ok()
             .and_then(|t| serde_json::from_str::<Settings>(&t).ok())
             .map(|mut s| {
-                if !s.theme_dock_seen {
-                    if s.theme == "dark" {
-                        s.theme = "dock".into();
+                if !s.theme_pine_seen {
+                    if s.theme == "dock" || (s.theme == "dark" && !s.theme_dock_seen) {
+                        s.theme = "pine".into();
+                        s.accent.clear();
                     }
+                    s.layout = "shelf".into();
                     s.theme_dock_seen = true;
+                    s.theme_pine_seen = true;
                 }
                 s
             })
@@ -401,11 +408,11 @@ impl Settings {
         if !self.seed_ratio.is_finite() || self.seed_ratio < 0.0 {
             self.seed_ratio = 0.0;
         }
-        if !matches!(self.layout.as_str(), "split" | "table") {
-            self.layout = "split".into();
+        if !matches!(self.layout.as_str(), "shelf" | "table") {
+            self.layout = "shelf".into();
         }
-        if !matches!(self.theme.as_str(), "dark" | "light" | "system" | "dock") {
-            self.theme = "dock".into();
+        if !matches!(self.theme.as_str(), "dark" | "light" | "system" | "dock" | "pine") {
+            self.theme = "pine".into();
         }
         if !ACCENTS.contains(&self.accent.as_str()) {
             self.accent.clear();
@@ -459,6 +466,15 @@ impl Settings {
         self.recent_dirs.truncate(RECENT_DIRS);
     }
 
+    /// The first start: torrents open here without asking, unless another program has them
+    /// (`taken`). Then they stay its own until the person answers the app's question.
+    pub fn settle_torrents(&mut self, taken: bool) {
+        if self.handle_torrents && !self.asked_torrents {
+            self.handle_torrents = !taken;
+            self.asked_torrents = !taken;
+        }
+    }
+
     /// The person's rule for this host, if any (Settings → Sites): the first that matches.
     pub fn site(&self, host: &str) -> Option<&SiteLimit> {
         self.site_limits.iter().find(|l| l.matches(host))
@@ -476,13 +492,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dock_becomes_the_theme_once() {
+    fn pine_becomes_the_theme_once() {
         let dir = std::env::temp_dir().join(format!("udm-settings-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("settings.json");
-        // A file from before Dock, on the old default: moved to Dock.
-        std::fs::write(&p, r#"{"theme":"dark"}"#).unwrap();
-        assert_eq!(Settings::load(&p).theme, "dock");
+        // On an old default, from before Dock or before Pine: moved to Pine and the shelf.
+        for old in [r#"{"theme":"dark"}"#, r#"{"theme":"dock","theme_dock_seen":true,"accent":"sky","layout":"table"}"#] {
+            std::fs::write(&p, old).unwrap();
+            let s = Settings::load(&p);
+            assert_eq!((s.theme.as_str(), s.accent.as_str(), s.layout.as_str()), ("pine", "", "shelf"));
+        }
+        // Dock and the table chosen after the switch: kept.
+        std::fs::write(&p, r#"{"theme":"dock","layout":"table","theme_pine_seen":true}"#).unwrap();
+        let s = Settings::load(&p);
+        assert_eq!((s.theme.as_str(), s.layout.as_str()), ("dock", "table"));
         // Light stays light.
         std::fs::write(&p, r#"{"theme":"light"}"#).unwrap();
         assert_eq!(Settings::load(&p).theme, "light");
@@ -490,7 +513,7 @@ mod tests {
         std::fs::write(&p, r#"{"theme":"dark","theme_dock_seen":true}"#).unwrap();
         assert_eq!(Settings::load(&p).theme, "dark");
         // A new install.
-        assert_eq!(Settings::default().theme, "dock");
+        assert_eq!(Settings::default().theme, "pine");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -542,6 +565,22 @@ mod tests {
             s.note_dir(&format!("E:\\{i}"));
         }
         assert_eq!(s.recent_dirs.len(), RECENT_DIRS);
+    }
+
+    #[test]
+    fn torrents_are_not_taken_from_another_program() {
+        let after = |mut s: Settings, taken| {
+            s.settle_torrents(taken);
+            (s.handle_torrents, s.asked_torrents)
+        };
+        // A new install: on when nothing else opens them, else off and asked.
+        assert_eq!(after(Settings::default(), false), (true, true));
+        assert_eq!(after(Settings::default(), true), (false, false));
+        // An answer already given stays, either way.
+        for yes in [true, false] {
+            let s = Settings { handle_torrents: yes, asked_torrents: true, ..Default::default() };
+            assert_eq!(after(s, true), (yes, true));
+        }
     }
 
     #[test]

@@ -85,12 +85,9 @@ async fn add(m: &Arc<Manager>, feed: &Feed, it: &FeedItem) -> Result<(), String>
         it.link.clone()
     } else {
         // A .torrent file: fetched to the data folder, then read like one dropped on the app.
-        let bytes = reqwest::Client::builder()
-            .user_agent(crate::manager::UDM_AGENT)
-            .timeout(Duration::from_secs(60))
-            .build()
-            .map_err(|e| e.to_string())?
+        let bytes = crate::scheduler::client(&it.link, crate::manager::UDM_AGENT)?
             .get(&it.link)
+            .timeout(Duration::from_secs(60))
             .send()
             .await
             .and_then(|r| r.error_for_status())
@@ -108,12 +105,9 @@ async fn add(m: &Arc<Manager>, feed: &Feed, it: &FeedItem) -> Result<(), String>
 }
 
 pub async fn fetch(url: &str) -> Result<Vec<FeedItem>, String> {
-    let text = reqwest::Client::builder()
-        .user_agent(crate::manager::UDM_AGENT)
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| e.to_string())?
+    let text = crate::scheduler::client(url, crate::manager::UDM_AGENT)?
         .get(url)
+        .timeout(Duration::from_secs(30))
         .send()
         .await
         .and_then(|r| r.error_for_status())

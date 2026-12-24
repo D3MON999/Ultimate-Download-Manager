@@ -154,12 +154,8 @@ impl Unlocker for Mediafire {
                 return Ok(None);
             }
             note("Reading MediaFire's page for the file's address".into());
-            let http = reqwest::Client::builder()
-                .timeout(Duration::from_secs(30))
-                .user_agent(crate::manager::BROWSER_AGENT)
-                .build()
-                .map_err(|e| ServiceFault::Other(e.to_string()))?;
-            let resp = http.get(url.clone()).send().await.map_err(|_| ServiceFault::ServiceDown)?;
+            let http = crate::scheduler::client(url.as_str(), crate::manager::BROWSER_AGENT).map_err(ServiceFault::Other)?;
+            let resp = http.get(url.clone()).timeout(Duration::from_secs(30)).send().await.map_err(|_| ServiceFault::ServiceDown)?;
             let status = resp.status().as_u16();
             // A removed file redirects to MediaFire's error page.
             if status == 404 || resp.url().path().contains("error") {
@@ -230,15 +226,12 @@ async fn ff_go(id: &str) -> Result<Url, ServiceFault> {
     // Asked as what it is, Ultimate Download Manager: Cloudflare in front of the site challenges a
     // client that claims to be Chrome but doesn't connect like one, and lets
     // the honest agent through. The page itself isn't needed (and is challenged either way).
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .user_agent(crate::manager::UDM_AGENT)
-        .build()
-        .map_err(|e| ServiceFault::Other(e.to_string()))?;
     let page = format!("https://{FF_HOST}/{id}");
+    let http = crate::scheduler::client(&page, crate::manager::UDM_AGENT).map_err(ServiceFault::Other)?;
     let go = format!("https://{FF_HOST}/f/{id}/go");
     let resp = http
         .post(&go)
+        .timeout(Duration::from_secs(30))
         .header("Accept", "*/*")
         .header("Origin", format!("https://{FF_HOST}"))
         .header("Referer", &page)

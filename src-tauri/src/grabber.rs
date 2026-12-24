@@ -188,7 +188,7 @@ pub async fn check(m: &Arc<Manager>, urls: Vec<String>) -> Vec<Grabbed> {
                 let opts = udm_engine::Options {
                     user_agent: UDM_AGENT.to_owned(),
                     agent_fallback: Some(BROWSER_AGENT.to_owned()),
-                    ..udm_engine::Options::default()
+                    ..crate::scheduler::net()
                 };
                 let looked = tokio::time::timeout(
                     std::time::Duration::from_secs(25),

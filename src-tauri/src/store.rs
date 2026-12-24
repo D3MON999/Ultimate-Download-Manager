@@ -484,11 +484,15 @@ impl Store {
     /// After a crash or a closed app: what was downloading goes back to the queue.
     pub fn requeue_interrupted(&self) -> rusqlite::Result<usize> {
         self.db.execute(
-            "UPDATE item SET state = 'queued' WHERE state = 'downloading' AND kind != 'torrent'",
-            [],
+            "UPDATE item SET state = 'queued', error = NULL
+             WHERE kind != 'torrent' AND (state = 'downloading' OR (state = 'failed' AND instr(error, ?1) > 0))",
+            [RETRYING],
         )
     }
 }
+
+/// In a failed download's error while it waits to be tried again by itself.
+pub const RETRYING: &str = " · trying again in ";
 
 pub fn now() -> i64 {
     std::time::SystemTime::now()
@@ -561,6 +565,18 @@ mod tests {
         assert!(s.get(id).unwrap().unwrap().finished_at.is_some());
         s.remove(id).unwrap();
         assert!(s.all().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_waiting_retry_survives_a_restart() {
+        let s = Store::in_memory().unwrap();
+        let add = |n: &str| s.add(&format!("https://x.test/{n}"), None, Path::new("C:/dl"), "other", None, State::Queued).unwrap();
+        let (waiting, failed) = (add("a"), add("b"));
+        s.set_state(waiting, State::Failed, Some(&format!("timed out{RETRYING}60 s (attempt 3 of 6)"))).unwrap();
+        s.set_state(failed, State::Failed, Some("not found")).unwrap();
+        assert_eq!(s.requeue_interrupted().unwrap(), 1);
+        assert_eq!(s.get(waiting).unwrap().unwrap().state, State::Queued);
+        assert_eq!(s.get(failed).unwrap().unwrap().state, State::Failed);
     }
 
     #[test]

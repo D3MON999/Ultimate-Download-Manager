@@ -10,6 +10,7 @@ mod diagnostics;
 mod finish;
 mod float;
 mod cnl;
+mod cover;
 mod creds;
 mod grabber;
 mod hosts;
@@ -100,7 +101,7 @@ async fn probe_link(url: String) -> Result<LinkInfo, String> {
     let opts = udm_engine::Options {
         user_agent: manager::UDM_AGENT.to_owned(),
         agent_fallback: Some(manager::BROWSER_AGENT.to_owned()),
-        ..udm_engine::Options::default()
+        ..scheduler::net()
     };
     match udm_engine::probe(parsed, reqwest::header::HeaderMap::new(), &opts).await {
         Ok(info) => Ok(LinkInfo {
@@ -383,6 +384,12 @@ fn drag_out(window: tauri::WebviewWindow, m: Mgr, id: i64) -> Result<(), String>
     #[cfg(not(windows))]
     let _ = (window, path);
     Ok(())
+}
+
+/// A download's picture as a data URL, when there is one (else the window draws a cover).
+#[tauri::command]
+async fn download_cover(m: State<'_, Arc<Manager>>, id: i64) -> Result<Option<String>, String> {
+    Ok(cover::of(m.item(id)?).await)
 }
 
 #[tauri::command]
@@ -1067,7 +1074,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             "open" => show_main(app),
             "quit" => app.exit(0),
             "pause-all" => {
-                let ids = ids_in(app, &[store::State::Downloading, store::State::Queued]);
+                // Failed: those about to be tried again stop too (`pause` leaves the others).
+                let ids = ids_in(app, &[store::State::Downloading, store::State::Queued, store::State::Failed]);
                 if let Some(m) = app.try_state::<Arc<Manager>>() {
                     let _ = m.pause(&ids);
                 }
@@ -1217,6 +1225,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_main,
             export_diagnostics,
+            download_cover,
             drag_out,
             assist_download,
             add_gallery,

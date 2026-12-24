@@ -110,13 +110,13 @@
 </div>
 
 <style>
-  .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72); backdrop-filter: blur(4px); }
+  .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); }
   .dialog { position: fixed; left: 50%; top: 8vh; transform: translateX(-50%); width: min(640px, calc(100vw - 32px)); max-height: 84vh; overflow: auto; background: var(--card); border: 1px solid var(--line2); border-radius: var(--r-tile); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.8); padding: var(--s5); display: flex; flex-direction: column; gap: var(--s2); }
   .dialog-head { display: flex; justify-content: space-between; align-items: center; }
   h2 { margin: 0; font: 600 20px var(--head); }
   h3 { margin: 10px 0 0; font: 600 15px var(--head); }
   .x { border: 0; background: transparent; color: var(--muted); width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; }
-  label { color: var(--muted); font-size: 12.5px; }
+  label { color: var(--muted); font-size: 13px; }
   input, select { width: 100%; height: 40px; padding: 0 12px; background: var(--field); border: 1px solid var(--line2); border-radius: 10px; outline: none; color: var(--text); font: inherit; }
   input:focus, select:focus { border-color: var(--text); }
   .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: var(--s3); }
@@ -124,7 +124,7 @@
   .sub { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line2); border-radius: 10px; color: var(--text-2); }
   .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .meta b { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .meta span { font-size: 12.5px; color: var(--muted); }
+  .meta span { font-size: 13px; color: var(--muted); }
   .ghost, .primary { height: 36px; padding: 0 14px; border-radius: 10px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; flex: none; }
   .ghost { background: transparent; border: 1px solid var(--line2); }
   .ghost.sm { height: 30px; padding: 0 10px; }

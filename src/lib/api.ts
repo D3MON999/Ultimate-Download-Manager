@@ -89,10 +89,11 @@ export type Settings = {
   reconnect_command: string;
   archive_passwords: string[];
   rules: Rule[];
-  theme: "dark" | "light" | "system" | "dock";
+  theme: "dark" | "light" | "system" | "dock" | "pine";
   /// The accent colour (theme/apply.ts ACCENTS); empty: the theme's own.
   accent: string;
   theme_dock_seen?: boolean;
+  theme_pine_seen?: boolean;
   autostart: boolean;
   sound: boolean;
   ask_where: boolean;
@@ -100,7 +101,7 @@ export type Settings = {
   last_dirs: Record<string, string>;
   fav_dirs: string[];
   recent_dirs: string[];
-  layout: "split" | "table";
+  layout: "shelf" | "table";
   handle_torrents: boolean;
   txt_menu: boolean;
   hotkey: string;
@@ -176,6 +177,8 @@ export type VideoOpts = {
   section?: string;
   sponsorblock?: boolean;
   chapters?: boolean;
+  /// The page's picture of it (its cover until the file is there).
+  thumbnail?: string | null;
 };
 
 export type Queue = { id: string; name: string; parallel: number; paused: boolean; from: string; to: string };
@@ -234,6 +237,8 @@ export const api = {
   clearList: (which: "finished" | "failed" | "missing" | "all", deleteFiles: boolean) => invoke<number>("clear_list", { which, deleteFiles }),
   redownload: (ids: number[]) => invoke<void>("redownload", { ids }),
   /// Drag a finished download's file out of the window (Windows' own drag).
+  /// Its picture (the file's own, or the video page's) as a data URL; null: draw one.
+  cover: (id: number) => invoke<string | null>("download_cover", { id }),
   dragOut: (id: number) => invoke<void>("drag_out", { id }),
   openWith: (id: number) => invoke<void>("open_with", { id }),
   setTags: (ids: number[], tags: string) => invoke<void>("set_tags", { ids, tags }),

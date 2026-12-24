@@ -102,8 +102,8 @@
       v = inTauri
         ? await invoke<View>("asked_download", { token })
         : {
-            url: "https://fuckingfast.co/tse0e990adkj#Hozy_--_fitgirl-repacks.site_--_.part1.rar",
-            name: "Hozy_--_fitgirl-repacks.site_--_.part1.rar", size: 2_097_152_000, mime: "application/x-rar", host: "fuckingfast.co", ext: "rar",
+            url: "https://files.example.com/photos-backup.part1.rar",
+            name: "photos-backup.part1.rar", size: 2_097_152_000, mime: "application/x-rar", host: "files.example.com", ext: "rar",
             category: "archives", connections: 8,
             categories: [
               { id: "video", label: "Video", dir: "D:\\Downloads\\Video" }, { id: "music", label: "Music", dir: "D:\\Downloads\\Music" },
@@ -229,24 +229,24 @@
   .nm:hover { border-color: var(--line2); }
   .nm:focus { border-color: var(--text-2); background: var(--field); }
   .meta { color: var(--muted); font-size: 12px; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .lb { display: block; color: var(--muted); font-size: 11.5px; margin: 12px 0 5px; letter-spacing: 0.02em; }
+  .lb { display: block; color: var(--muted); font-size: 12px; margin: 12px 0 5px; }
   .field { display: flex; align-items: center; height: 34px; border: 1px solid var(--line2); border-radius: 8px; background: var(--field); padding: 0 4px 0 10px; }
   .field:focus-within { border-color: var(--text-2); }
-  .field input { flex: 1; min-width: 0; height: 100%; border: 0; background: transparent; color: var(--text); font-size: 12.5px; outline: none; font-family: var(--mono); }
+  .field input { flex: 1; min-width: 0; height: 100%; border: 0; background: transparent; color: var(--text); font-size: 13px; outline: none; font-family: var(--mono); }
   .field.ro input { color: var(--text-2); }
   .ib { width: 28px; height: 26px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); display: grid; place-items: center; flex: none; }
   .ib:hover { background: var(--card-hover); color: var(--text); }
   .two { display: grid; grid-template-columns: 1fr 1.4fr; gap: 12px; }
   select { width: 100%; height: 34px; padding: 0 10px; border: 1px solid var(--line2); border-radius: 8px; background: var(--field); color: var(--text); font: inherit; font-size: 13px; outline: none; }
   select:focus { border-color: var(--text-2); }
-  .skip { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: var(--text-2); font-size: 12.5px; }
-  .skip input { width: 14px; height: 14px; accent-color: var(--text); margin: 0; }
-  .err { margin: 8px 0 0; color: var(--down); font-size: 12.5px; }
+  .skip { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: var(--text-2); font-size: 13px; }
+  .skip input { width: 14px; height: 14px; accent-color: var(--hero); margin: 0; }
+  .err { margin: 8px 0 0; color: var(--down); font-size: 13px; }
   .free { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
-  .exists { margin-top: 10px; padding: 8px 10px; border: 1px solid var(--line2); border-radius: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--text-2); }
+  .exists { margin-top: 10px; padding: 8px 10px; border: 1px solid var(--line2); border-radius: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-2); }
   .exists span { color: var(--text); }
   .exists label { display: flex; gap: 8px; align-items: center; }
-  .exists input { accent-color: var(--text); margin: 0; }
+  .exists input { accent-color: var(--hero); margin: 0; }
   .foot { flex: none; margin-top: 10px; padding-top: 14px; display: flex; gap: 8px; align-items: center; border-top: 1px solid var(--line); }
   .grow { flex: 1; }
   .b { height: 36px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--line2); background: transparent; color: var(--text-2); font-size: 13px; display: inline-flex; align-items: center; gap: 7px; }

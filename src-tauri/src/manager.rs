@@ -202,9 +202,15 @@ impl Manager {
         let store = Store::open(&data_dir.join("udm.db")).map_err(err)?;
         store.requeue_interrupted().map_err(err)?;
         let settings_path = data_dir.join("settings.json");
-        let settings = Settings::load(&settings_path);
-        let global = Arc::new(Limiter::new(None));
-        global.set((settings.global_limit_kib > 0).then(|| settings.global_limit_kib * 1024));
+        let mut settings = Settings::load(&settings_path);
+        if settings.handle_torrents && !settings.asked_torrents && udm_ipc::portable_dir().is_none() {
+            settings.settle_torrents(crate::winint::torrents_taken());
+            let _ = settings.save(&settings_path);
+        }
+        let global = Arc::new(Limiter::new(crate::scheduler::limit_now(&settings)));
+        // Before anything connects.
+        crate::scheduler::share_network(&settings);
+        let held = !crate::scheduler::in_window(&settings);
         let m = Arc::new(Manager {
             app,
             store: Mutex::new(store),
@@ -219,7 +225,7 @@ impl Manager {
             pending: Mutex::new(HashMap::new()),
             swarm: Swarm::new(data_dir),
             torrent_live: Mutex::new(HashMap::new()),
-            held: std::sync::atomic::AtomicBool::new(false),
+            held: std::sync::atomic::AtomicBool::new(held),
             accounts: crate::accounts::Accounts::open(data_dir),
             assisted: Mutex::new(HashMap::new()),
         });
@@ -251,12 +257,14 @@ impl Manager {
 
     pub fn set_settings(self: &Arc<Self>, new: Settings) -> Res<Settings> {
         let mut new = new.clamped();
-        // Saved from the app: the one-time move to Dock is done, whatever the window sent.
+        // Saved from the app: the one-time move to Pine is done, whatever the window sent.
         new.theme_dock_seen = true;
+        new.theme_pine_seen = true;
         new.save(&self.settings_path).map_err(err)?;
-        self.global
-            .set((new.global_limit_kib > 0).then(|| new.global_limit_kib * 1024));
+        self.global.set(crate::scheduler::limit_now(&new));
         *self.settings.lock().unwrap() = new.clone();
+        crate::scheduler::share_network(&new);
+        self.follow_network();
         self.swarm.set_settings(&new);
         crate::autostart::apply(new.autostart);
         crate::winint::apply(new.handle_torrents, new.txt_menu);
@@ -265,6 +273,12 @@ impl Manager {
         crate::tray_float(new.float_window);
         self.pump();
         Ok(new)
+    }
+
+    /// The debrid accounts move to the adapter and proxy now shared (`scheduler::share_network`).
+    pub fn follow_network(self: &Arc<Self>) {
+        let me = self.clone();
+        tauri::async_runtime::spawn(async move { me.accounts.follow_network().await });
     }
 
     /// One download's row, with its live numbers (a progress window's twice-a-second look:
@@ -774,7 +788,7 @@ impl Manager {
             if !sent {
                 let store = self.store.lock().unwrap();
                 if let Some(it) = store.get(id).map_err(err)?
-                    && it.state == State::Queued
+                    && (it.state == State::Queued || waits_to_retry(&it))
                 {
                     store.set_state(id, State::Paused, None).map_err(err)?;
                 }
@@ -1056,10 +1070,7 @@ impl Manager {
             host_limits: Some(self.hosts.clone()),
             route: crate::scheduler::route(&s),
             proxy: s.engine_proxy(),
-            // Its own limit, else its site's (Settings → Network → per-site limits).
-            speed_limit: (item.limit_kib > 0)
-                .then(|| item.limit_kib * 1024)
-                .or_else(|| site.as_ref().filter(|r| r.kib > 0).map(|r| r.kib * 1024)),
+            speed_limit: own_limit(&s, item),
             checksum: item.checksum.as_deref().and_then(udm_engine::verify::Hash::parse),
             // A debrid account that takes this host turns its link into a direct one.
             // Else a file host whose page's button gives the file (fuckingfast.co).
@@ -1119,7 +1130,7 @@ impl Manager {
         };
 
         let mut tick = tokio::time::interval(Duration::from_millis(250));
-        let mut last = (Instant::now(), item.done);
+        let mut last = (Instant::now(), 0);
         let mut speed = 0.0f64;
         let mut file_saved = false;
         let mut last_save = Instant::now();
@@ -1131,7 +1142,8 @@ impl Manager {
                     let s = dl.snapshot();
                     let now = Instant::now();
                     let dt = now.duration_since(last.0).as_secs_f64();
-                    if dt > 0.0 {
+                    // Not from zero: a resumed file's bytes already on disk are not speed.
+                    if dt > 0.0 && last.1 > 0 {
                         let inst = s.downloaded.saturating_sub(last.1) as f64 / dt;
                         speed = if speed == 0.0 { inst } else { speed * 0.75 + inst * 0.25 };
                     }
@@ -1245,7 +1257,8 @@ impl Manager {
                     let _ = store.set_progress(id, snap.file.as_deref(), snap.size, snap.downloaded);
                     let shown = match wait {
                         Some(w) => format!(
-                            "{text} · trying again in {w} s (attempt {} of {})",
+                            "{text}{}{w} s (attempt {} of {})",
+                            store::RETRYING,
                             attempt + 1,
                             RETRY_WAITS.len() + 1
                         ),
@@ -1280,7 +1293,7 @@ impl Manager {
                         self.reconnect();
                     }
                     match wait {
-                        Some(w) => self.retry_later(id, Duration::from_secs(w)),
+                        Some(w) => self.retry_later(id, attempt, Duration::from_secs(w)),
                         None => self.notify("Download failed", &format!("{name}: {text}")),
                     }
                 }
@@ -1505,7 +1518,7 @@ impl Manager {
         let ctx = self.context.lock().unwrap().get(&id).cloned().unwrap_or_default();
         let browser = video::from_browser(item.referer.clone(), &ctx);
         let folder = item.file.clone().map(PathBuf::from).unwrap_or_else(|| PathBuf::from(&item.dir).join(&name));
-        let rate = (item.limit_kib > 0).then(|| item.limit_kib * 1024);
+        let rate = tool_limit(&self.settings(), &item);
         let started = match video::gallery_dl().await {
             Ok(tool) => udm_tools::gallery::GalleryJob::start(
                 &tool,
@@ -1609,16 +1622,8 @@ impl Manager {
         let ctx = self.context.lock().unwrap().get(&id).cloned().unwrap_or_default();
         let browser = video::from_browser(item.referer.clone(), &ctx);
         let dir = PathBuf::from(&item.dir);
-        let stem = item
-            .name
-            .as_deref()
-            .and_then(|n| Path::new(n).file_stem())
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "video".into());
-        let rate = {
-            let s = self.settings();
-            (s.global_limit_kib > 0).then(|| s.global_limit_kib * 1024)
-        };
+        let stem = video_stem(&item);
+        let rate = tool_limit(&self.settings(), &item);
         let subs = udm_tools::video::Subs {
             langs: opts.subs.clone(),
             automatic: opts.automatic_subs,
@@ -1746,16 +1751,15 @@ impl Manager {
         self.pump();
     }
 
-    /// Queue a failed download again after `wait`, unless the user has acted on it meanwhile.
-    fn retry_later(self: &Arc<Self>, id: i64, wait: Duration) {
+    /// Queue a failed download again after `wait`, unless the user has acted on it meanwhile
+    /// (which forgets its attempts).
+    fn retry_later(self: &Arc<Self>, id: i64, attempt: u32, wait: Duration) {
         let me = self.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(wait).await;
-            let still_failed = matches!(
-                me.store.lock().unwrap().get(id),
-                Ok(Some(ref it)) if it.state == State::Failed
-            );
-            if still_failed {
+            let same_attempt = me.retries.lock().unwrap().get(&id) == Some(&attempt);
+            let still_waits = matches!(me.store.lock().unwrap().get(id), Ok(Some(ref it)) if waits_to_retry(it));
+            if same_attempt && still_waits {
                 let _ = me.store.lock().unwrap().set_state(id, State::Queued, None);
                 me.changed();
                 me.pump();
@@ -1940,6 +1944,25 @@ pub fn mirrors_of(item: &Item) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// It failed, and starts again by itself in a moment.
+fn waits_to_retry(item: &Item) -> bool {
+    item.state == State::Failed && item.error.as_deref().is_some_and(|e| e.contains(store::RETRYING))
+}
+
+/// A download's own speed limit (bytes/s), else its site's (Settings → Sites).
+fn own_limit(s: &Settings, item: &Item) -> Option<u64> {
+    let host = url::Url::parse(&item.url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
+    let kib = if item.limit_kib > 0 { item.limit_kib } else { s.site(&host).map_or(0, |r| r.kib) };
+    (kib > 0).then(|| kib * 1024)
+}
+
+/// The limit a video or gallery tool starts with: the lower of its own and the one on everything.
+/// shortcut: each tool gets the whole of the shared limit, as set when it starts; route them
+/// through the engine's limiter if several at once must share it.
+fn tool_limit(s: &Settings, item: &Item) -> Option<u64> {
+    own_limit(s, item).into_iter().chain(crate::scheduler::limit_now(s)).min()
+}
+
 fn person_host(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|u| crate::hosts::needs_a_person(&u))
 }
@@ -1969,25 +1992,50 @@ fn eta(size: Option<u64>, done: u64, speed: f64) -> Option<u64> {
 /// What a removed download wrote: its part and resume files, and a finished file (to the
 /// Recycle Bin).
 fn discard_files(item: &Item) {
+    if item.kind == "video" && item.state != State::Done {
+        remove_video_parts(Path::new(&item.dir), &video_stem(item));
+    }
     let Some(file) = item.file.as_deref().map(Path::new) else {
         return;
     };
     for t in store::temp_files(file) {
         let _ = std::fs::remove_file(t);
     }
-    if item.state == State::Done && file.exists() {
+    // A gallery's folder is its own, finished or not.
+    if (item.state == State::Done || item.kind == "gallery") && file.exists() {
         let _ = trash::delete(file);
     }
 }
 
-/// What yt-dlp leaves of an unfinished video: `<stem>.*.part`, `<stem>.*.ytdl` and the like.
+/// The name, without its extension, that yt-dlp saves a video under.
+fn video_stem(item: &Item) -> String {
+    item.name
+        .as_deref()
+        .and_then(|n| Path::new(n).file_stem())
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "video".into())
+}
+
+/// `name` is what yt-dlp leaves of the unfinished video `stem`: `<stem>[.f<format>].<ext>` and then
+/// `.part`, `.ytdl` or `.part-Frag…`. Never another video's whose name only starts the same.
+fn is_video_part(name: &str, stem: &str) -> bool {
+    let Some(rest) = name.strip_prefix(stem).and_then(|r| r.strip_prefix('.')) else {
+        return false;
+    };
+    let mut parts: Vec<&str> = rest.split('.').collect();
+    if parts.len() > 2 && parts[0].starts_with('f') && !parts[1].starts_with("part") && parts[1] != "ytdl" {
+        parts.remove(0);
+    }
+    parts.get(1).is_some_and(|p| *p == "part" || *p == "ytdl" || p.starts_with("part-Frag"))
+}
+
 fn remove_video_parts(dir: &Path, stem: &str) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for e in entries.flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
-        if n.starts_with(stem) && (n.ends_with(".part") || n.ends_with(".ytdl") || n.contains(".part-Frag")) {
+        if is_video_part(&n, stem) {
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -2014,7 +2062,30 @@ pub fn mark_of_the_web(part: &Path, host_url: &str, referer: Option<&str>) {
 
 #[cfg(test)]
 mod tests {
-    use super::eta;
+    use super::*;
+
+    #[test]
+    fn only_its_own_parts_are_deleted() {
+        for n in ["Ep 1.mp4.part", "Ep 1.f137.mp4.part", "Ep 1.mp4.ytdl", "Ep 1.fhls-720.mp4.part-Frag3", "Ep 1.f4v.part", "Ep 1.f140.m4a.part-Frag3.part"] {
+            assert!(is_video_part(n, "Ep 1"), "{n}");
+        }
+        for n in ["Ep 10.mp4.part", "Ep 1.5.mp4.part", "Ep 1. Start.mp4.part", "Ep 1.mp4", "Ep 1"] {
+            assert!(!is_video_part(n, "Ep 1"), "{n}");
+        }
+    }
+
+    #[test]
+    fn the_lowest_limit_applies_to_a_video() {
+        let db = Store::in_memory().unwrap();
+        let id = db.add("https://v.test/1", None, Path::new("C:/dl"), "video", None, State::Queued).unwrap();
+        let mut s = Settings { slow_enabled: false, ..Default::default() };
+        let limit = |s: &Settings| tool_limit(s, &db.get(id).unwrap().unwrap());
+        assert_eq!(limit(&s), None);
+        db.set_limit(id, 300).unwrap();
+        assert_eq!(limit(&s), Some(300 * 1024));
+        s.global_limit_kib = 200;
+        assert_eq!(limit(&s), Some(200 * 1024));
+    }
 
     #[test]
     fn eta_needs_size_and_speed() {

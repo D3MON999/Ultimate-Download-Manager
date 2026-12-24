@@ -18,7 +18,12 @@ const CONNECT: Duration = Duration::from_secs(2);
 
 /// Whether `host` accepts a connection on 443: it resolves to a real address (a hosts-file
 /// block answers 0.0.0.0 or ::) and one of those connects within [`CONNECT`].
+///
+/// Behind a proxy it is the proxy that connects: nothing to try from here.
 pub fn reachable(host: &str) -> bool {
+    if Url::parse(&format!("https://{host}/")).is_ok_and(|u| crate::proc::proxied(&u)) {
+        return true;
+    }
     let Ok(addrs) = (host, 443).to_socket_addrs() else {
         return false;
     };
@@ -78,10 +83,19 @@ impl Prober {
             .build()
             .expect("a runtime for the checks");
         // The client belongs to this runtime: made, used and dropped inside it.
-        // Through the chosen network adapter, as yt-dlp's own connections go; none at all
-        // while it's down.
+        // Through the chosen network adapter or proxy, as yt-dlp's own connections go; none at
+        // all while the adapter is down.
         let route = crate::proc::route();
+        let server = Url::parse("https://www.googlevideo.com/").expect("a valid address");
         let client = rt.block_on(async {
+            if crate::proc::proxied(&server) {
+                let opts = udm_engine::Options {
+                    proxy: crate::proc::proxy(),
+                    read_timeout: Duration::from_secs(8),
+                    ..Default::default()
+                };
+                return udm_engine::http_client(&opts, &server).ok();
+            }
             udm_engine::net::client_builder(
                 &Default::default(),
                 &route,

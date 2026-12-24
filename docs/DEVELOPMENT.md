@@ -31,6 +31,16 @@ The installer is written to `target\release\bundle\nsis`.
 
 ## Tests
 
+The app's own tests need the packed extension and the browser helper, which any installer build makes. In a fresh copy, make them once:
+
+```powershell
+node tools/pack-extension.mjs
+cargo build --release -p udm-nmhost
+npx svelte-kit sync
+```
+
+Then:
+
 ```powershell
 cargo test --workspace
 npx svelte-check

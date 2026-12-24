@@ -1,12 +1,14 @@
 <script lang="ts">
   // Settings: the sections on the left, each one's choices on the right; saved together.
   import Icon from "$lib/Icon.svelte";
+  import type { IconName } from "$lib/icons";
   import { api, inTauri, type RemoteInfo, type Settings } from "$lib/api";
   import { open as pickFolder, save as pickSave } from "@tauri-apps/plugin-dialog";
   import { onDestroy, onMount } from "svelte";
   import { ACCENTS, applyTheme } from "$lib/theme/apply";
 
   let {
+    tab = "general",
     onclose,
     onsaved,
     say,
@@ -14,6 +16,8 @@
     updateFound,
     installUpdate,
   }: {
+    /// The section shown first.
+    tab?: string;
     onclose: () => void;
     onsaved: (s: Settings) => void;
     say: (text: string, bad?: boolean) => void;
@@ -174,12 +178,32 @@
     }
   }
 
-  const SET_TABS: [string, string][] = [
-    ["general", "General"], ["after", "After download"], ["network", "Network"], ["sites", "Sites"], ["schedule", "Schedule"],
-    ["torrents", "Torrents & RSS"], ["rules", "Rules"], ["accounts", "Accounts"], ["remote", "Phone"], ["app", "App"],
+  type Keys<T> = { [K in keyof Settings]-?: Settings[K] extends T ? K : never }[keyof Settings];
+
+  // The id, the name, the icon, and whether a gap goes above it.
+  const SET_TABS: [string, string, IconName, boolean?][] = [
+    ["general", "Downloads", "down"], ["after", "When finished", "done"], ["schedule", "Hours and queues", "clock"], ["look", "Look", "eye"],
+    ["network", "Network", "active", true], ["sites", "Sites", "link"], ["rules", "Rules", "grab"], ["torrents", "Torrents and RSS", "magnet"], ["accounts", "Accounts", "lock"],
+    ["remote", "Phone", "phone", true], ["app", "App", "settings"],
   ];
 
-  let setTab = $state("general");
+  // Each theme's own colours, for its small picture.
+  const THEMES = [
+    { id: "pine", name: "Pine", note: "Dark green, mint", bg: "#111a17", rail: "#0b1210", line: "#33443d", hero: "#3ecf8e" },
+    { id: "dock", name: "Dock", note: "Graphite, amber", bg: "#19191b", rail: "#101011", line: "#38383b", hero: "#f0a63c" },
+    { id: "dark", name: "Obsidian", note: "Black, green", bg: "#000000", rail: "#0b0b0b", line: "#2e2e2e", hero: "#2ebd85" },
+    { id: "light", name: "Light", note: "White, green", bg: "#f6f6f7", rail: "#e2e6e5", line: "#cfd3d2", hero: "#0f8a5f" },
+    { id: "system", name: "As Windows", note: "Pine or Light", bg: "#111a17", rail: "#0b1210", line: "#33443d", hero: "#3ecf8e" },
+  ];
+
+  // svelte-ignore state_referenced_locally
+  let setTab = $state(tab);
+  let pane = $state<HTMLElement>();
+
+  function openTab(id: string) {
+    setTab = id;
+    pane?.scrollTo(0, 0);
+  }
 
   let feedPreview = $state<{ title: string; guid: string; match: boolean }[] | null>(null);
 
@@ -270,8 +294,8 @@
         slow_to: "18:00", slow_limit_kib: 1024, remote_on: false, remote_port: 8463, update_repo: "", check_updates: true,
         torrent_port: 0, torrent_dht: true, torrent_upnp: true, torrent_down_kib: 0, torrent_up_kib: 0, seed_ratio: 0, seed_minutes: 0,
         torrent_blocklist: "", feeds: [], rss_minutes: 30, proxy: "", reconnect_command: "", archive_passwords: [], rules: [],
-        theme: "dock", accent: "", float_window: false, tray_speed: true, keep_awake: true, autostart: false, sound: false, ask_where: true, ask_skip_types: [], last_dirs: {}, fav_dirs: [], recent_dirs: [], layout: "split",
-        handle_torrents: false, txt_menu: true, hotkey: "CommandOrControl+Alt+D", complete_window: true, complete_min_mb: 50, app_after_done: "tray", window_after_done: "show",
+        theme: "pine", accent: "", float_window: false, tray_speed: true, keep_awake: true, autostart: true, sound: false, ask_where: true, ask_skip_types: [], last_dirs: {}, fav_dirs: [], recent_dirs: [], layout: "shelf",
+        handle_torrents: true, txt_menu: true, hotkey: "CommandOrControl+Alt+D", complete_window: true, complete_min_mb: 50, app_after_done: "tray", window_after_done: "show",
         asked_torrents: true, site_limits: [], queues: [{ id: "night", name: "Tonight", parallel: 2, paused: false, from: "01:00", to: "07:00" }], main_paused: false, auto_convert: [], forget_after_days: 0,
       } as Settings;
       return;
@@ -284,331 +308,428 @@
   });
 </script>
 
+<!-- One row: its name and a short note on the left, the control on the right. -->
+{#snippet words(label: string, note: string)}
+  <span class="txt"><b>{label}</b>{#if note}<small>{note}</small>{/if}</span>
+{/snippet}
+
+{#snippet toggle(key: Keys<boolean>, label: string, note = "", off = false)}
+  <label class="row" class:off>{@render words(label, note)}<input class="switch" type="checkbox" role="switch" bind:checked={draft![key]} disabled={off} /></label>
+{/snippet}
+
+{#snippet num(key: Keys<number>, label: string, note: string, unit: string, min = 0, max = 9999999, step = 1)}
+  <label class="row">{@render words(label, note)}<span class="num"><input type="number" {min} {max} {step} bind:value={(draft as any)[key]} /><i>{unit}</i></span></label>
+{/snippet}
+
+{#snippet seg(key: Keys<string>, label: string, note: string, options: [string, string][])}
+  <div class="row">
+    {@render words(label, note)}
+    <span class="seg" role="radiogroup" aria-label={label}>
+      {#each options as [value, name] (value)}
+        <label class:on={draft![key] === value}><input type="radio" name={key} {value} bind:group={(draft as any)[key]} />{name}</label>
+      {/each}
+    </span>
+  </div>
+{/snippet}
+
+{#snippet bin(label: string, act: () => void)}
+  <button class="x" onclick={act} aria-label={label} title={label}><Icon name="trash" size={15} /></button>
+{/snippet}
+
 {#if draft}
   <div class="scrim" onclick={() => onclose()} role="presentation"></div>
   <div class="dialog settings" role="dialog" aria-modal="true" aria-labelledby="set-title">
-    <div class="dialog-head">
+    <nav class="set-nav" aria-label="Settings sections">
       <h2 id="set-title">Settings</h2>
-      <button class="x" onclick={() => onclose()} aria-label="Close"><Icon name="close" size={16} /></button>
-    </div>
-    <div class="set-body">
-      <nav class="set-nav" aria-label="Settings sections">
-        {#each SET_TABS as [id, label] (id)}
-          <button class:on={setTab === id} aria-current={setTab === id} onclick={() => (setTab = id)}>{(label)}</button>
-        {/each}
-      </nav>
-      <div class="set-pane">
+      {#each SET_TABS as [id, label, icon, gap] (id)}
+        <button class:on={setTab === id} class:gap aria-current={setTab === id} onclick={() => openTab(id)}><Icon name={icon} size={17} />{label}</button>
+      {/each}
+    </nav>
+    <div class="set-main">
+      <header><h2>{SET_TABS.find((t) => t[0] === setTab)?.[1]}</h2><button class="x" onclick={() => onclose()} aria-label="Close"><Icon name="close" size={16} /></button></header>
+      <div class="set-pane" bind:this={pane}>
         {#if setTab === "general"}
-          <label for="sdir">Download folder</label>
-          <div class="pick">
-            <input id="sdir" bind:value={draft.download_dir} spellcheck="false" />
-            <button class="ghost" onclick={async () => { const p = await browse(draft!.download_dir); if (p && draft) draft.download_dir = p; }}><Icon name="folder" size={15} />Browse</button>
-          </div>
-          <div class="grid2">
-            <div><label for="par">Downloads at once</label><input id="par" type="number" min="1" max="16" bind:value={draft.max_parallel} /></div>
-            <div><label for="con">Connections per download</label><input id="con" type="number" min="1" max="32" bind:value={draft.connections} /></div>
-          </div>
-          <label class="check"><input type="checkbox" bind:checked={draft.boost_connections} /> Add connections when a site slows each one down (up to 32)</label>
-          <h3>Queues</h3>
-          <p class="note">Main runs "Downloads at once" in the download hours. Each queue of yours runs its own number at once, in its own hours if you set them. Right-click downloads to move them</p>
-          {#each draft.queues as q, i (q.id)}
-            <div class="pick queue">
-              <input bind:value={q.name} placeholder="Tonight" aria-label="Queue name" />
-              <input class="narrow" type="number" min="1" max="16" bind:value={q.parallel} aria-label="At once" /><span class="muted">at once</span>
-              <input class="time" type="time" bind:value={q.from} aria-label="From" /><span class="muted">to</span>
-              <input class="time" type="time" bind:value={q.to} aria-label="To" />
-              <button class="ghost sm danger" onclick={() => draft && (draft.queues = draft.queues.filter((_, k) => k !== i))} aria-label="Remove queue"><Icon name="trash" size={13} /></button>
+          <section>
+            <h3>Where files go</h3>
+            <div class="row">
+              <label class="txt" for="sdir"><b>Download folder</b></label>
+              <span class="path"><input id="sdir" bind:value={draft.download_dir} spellcheck="false" /><button class="ghost" onclick={async () => { const p = await browse(draft!.download_dir); if (p && draft) draft.download_dir = p; }}>Browse</button></span>
             </div>
-          {/each}
-          <button class="ghost" onclick={() => draft && (draft.queues = [...draft.queues, { id: `q${Date.now().toString(36)}`, name: draft.queues.length ? `Queue ${draft.queues.length + 1}` : "Tonight", parallel: 2, paused: false, from: "", to: "" }])}><Icon name="plus" size={15} />Add a queue</button>
-          <label for="lim">Speed limit for all downloads (KB/s, 0 = none)</label>
-          <input id="lim" type="number" min="0" bind:value={draft.global_limit_kib} />
-          <label class="check"><input type="checkbox" bind:checked={draft.notify} /> Notify me when a download finishes or fails</label>
-          <label class="check"><input type="checkbox" bind:checked={draft.sound} /> Play a sound when a download finishes</label>
-          <label class="check"><input type="checkbox" bind:checked={draft.sort_by_type} /> Sort downloads into folders by type (Video, Music, Documents…)</label>
-          <label class="check"><input type="checkbox" bind:checked={draft.watch_clipboard} /> Offer links I copy anywhere</label>
-          <label class="check"><input type="checkbox" bind:checked={draft.keep_awake} /> Keep the computer awake while something downloads</label>
-          <div class="pick">
-            <label class="check"><input type="checkbox" bind:checked={draft.complete_window} disabled={draft.window_after_done === "close"} /> Show the Download complete window for downloads of at least</label>
-            <input class="narrow" type="number" min="0" bind:value={draft.complete_min_mb} disabled={!draft.complete_window || draft.window_after_done === "close"} aria-label="Size in MB" /><span class="muted">MB</span>
-          </div>
-          <h3>When a download finishes</h3>
-          <div class="done-opts" role="radiogroup" aria-label="What the app does when a download finishes">
-            <span class="done-head">The app</span>
-            <label class="opt" class:on={draft.app_after_done === "tray"}>
-              <input type="radio" name="app-done" value="tray" bind:group={draft.app_after_done} />
-              <span><b>Minimize to the notification area</b><small>The main window hides; the app keeps running beside the clock, ready for the browser's next download.</small></span>
-            </label>
-            <label class="opt" class:on={draft.app_after_done === "exit"}>
-              <input type="radio" name="app-done" value="exit" bind:group={draft.app_after_done} />
-              <span><b>Close the app</b><small>Once nothing is downloading, queued, unpacking or seeding, and no download window is open. The browser starts it again for the next download.</small></span>
-            </label>
-          </div>
-          <div class="done-opts" role="radiogroup" aria-label="What a download's window does when its download finishes">
-            <span class="done-head">The download's window</span>
-            <label class="opt" class:on={draft.window_after_done === "show"}>
-              <input type="radio" name="win-done" value="show" bind:group={draft.window_after_done} />
-              <span><b>Show the file</b><small>The window says Download complete, with Open and Open folder.</small></span>
-            </label>
-            <label class="opt" class:on={draft.window_after_done === "close"}>
-              <input type="radio" name="win-done" value="close" bind:group={draft.window_after_done} />
-              <span><b>Close the window</b><small>It closes by itself as soon as the file is saved, and no Download complete window opens.</small></span>
-            </label>
-          </div>
-          <div class="grid2">
-            <div><label for="hk">Shortcut to download the link I copied, from any program</label><input id="hk" bind:value={draft.hotkey} placeholder="CommandOrControl+Alt+D (empty: off)" spellcheck="false" /></div>
-            <div><label for="fg">Take finished downloads off the list after (days, 0 = never; files stay)</label><input id="fg" type="number" min="0" bind:value={draft.forget_after_days} /></div>
-          </div>
-          <h3>Downloads from the browser</h3>
-          <label class="check"><input type="checkbox" bind:checked={draft.ask_where} /> Ask where to save each one (the Download file info window)</label>
-          {#if draft.ask_where}
-            <label for="skipt">Never ask for these file types (start them in their category's folder)</label>
-            <input id="skipt" value={draft.ask_skip_types.join(", ")} placeholder="rar, zip, mp4" spellcheck="false"
-              oninput={(e) => draft && (draft.ask_skip_types = e.currentTarget.value.split(/[\s,;]+/).map((x) => x.trim().replace(/^\./, "").toLowerCase()).filter(Boolean))} />
-          {/if}
+            {@render toggle("sort_by_type", "Sort into folders by type", "Video, Music, Documents and so on")}
+            {@render toggle("ask_where", "Ask where to save browser downloads", "Opens the Download file info window for each one")}
+            {#if draft.ask_where}
+              <label class="row">{@render words("Never ask for these types", "They start in their type's folder")}<input class="mid" value={draft.ask_skip_types.join(", ")} placeholder="rar, zip, mp4" spellcheck="false"
+                oninput={(e) => draft && (draft.ask_skip_types = e.currentTarget.value.split(/[\s,;]+/).map((x) => x.trim().replace(/^\./, "").toLowerCase()).filter(Boolean))} /></label>
+            {/if}
+          </section>
+          <section>
+            <h3>Speed</h3>
+            {@render num("max_parallel", "Downloads at once", "", "", 1, 16)}
+            {@render num("connections", "Connections per download", "", "", 1, 32)}
+            {@render toggle("boost_connections", "Add connections on slow sites", "Up to 32, when a site slows each one down")}
+            {@render num("global_limit_kib", "Speed limit", "For all downloads together, 0 for none", "KB/s")}
+            {@render toggle("keep_awake", "Keep the computer awake while downloading")}
+          </section>
+          <section>
+            <h3>Copied links</h3>
+            {@render toggle("watch_clipboard", "Offer links I copy anywhere")}
+            <label class="row">{@render words("Shortcut for the link I copied", "Works in any program, empty for none")}<input class="mid" bind:value={draft.hotkey} placeholder="CommandOrControl+Alt+D" spellcheck="false" /></label>
+          </section>
         {:else if setTab === "after"}
-          <h3>Archives</h3>
-          <label class="check"><input type="checkbox" bind:checked={draft.extract_archives} /> Unpack archives (zip, 7z, rar, tar) next to them</label>
-          <label class="check"><input type="checkbox" bind:checked={draft.delete_archives_after_extract} disabled={!draft.extract_archives} /> Then move the archive to the Recycle Bin</label>
-          <label for="pw">Passwords to try on protected archives (one per line, tried in order)</label>
-          <textarea id="pw" rows="4" spellcheck="false" value={draft.archive_passwords.join("\n")}
-            oninput={(e) => draft && (draft.archive_passwords = e.currentTarget.value.split("\n").map((x) => x.trim()).filter(Boolean))}></textarea>
-          <p class="note">A download can also have its own password (its details → Info).</p>
-          <h3>Safety</h3>
-          <label class="check"><input type="checkbox" bind:checked={draft.scan_downloads} /> Scan each download with Microsoft Defender</label>
-        {:else if setTab === "network"}
-          <label for="adp">Download only through this network adapter (pick your VPN, e.g. ExpressVPN)</label>
-          <select id="adp" bind:value={draft.adapter}>
-            <option value="">Any (the normal connection)</option>
-            {#each adapters as a (a.name)}<option value={a.name}>{a.description ? `${a.description} (${a.name})` : a.name}{a.up ? "" : " (off)"}</option>{/each}
-          </select>
-          <p class="note">{draft.adapter ? "Kill switch on: if this adapter goes off, downloads stop instead of using your normal connection. Torrents follow it from Ultimate Download Manager's next start." : "Connect your VPN first, then pick its adapter here."}</p>
-          <label for="prx">Proxy</label>
-          <select id="prx" value={proxyKind(draft.proxy)} onchange={(e) => draft && (draft.proxy = proxyFor(e.currentTarget.value, draft.proxy))}>
-            <option value="none">No proxy</option>
-            <option value="system">Use Windows' proxy settings</option>
-            <option value="manual">HTTP or SOCKS proxy</option>
-            <option value="pac">Automatic configuration script (PAC)</option>
-          </select>
-          {#if proxyKind(draft.proxy) === "manual"}
-            <input bind:value={draft.proxy} placeholder="socks5://user:pass@127.0.0.1:1080 or http://proxy:8080" spellcheck="false" aria-label="Proxy address" />
-            <p class="note">A SOCKS5 proxy also carries torrents (from the next start). HTTP proxies carry downloads only.</p>
-          {:else if proxyKind(draft.proxy) === "pac"}
-            <input value={draft.proxy.slice(4)} oninput={(e) => draft && (draft.proxy = `pac:${e.currentTarget.value}`)} placeholder="http://wpad/wpad.dat" spellcheck="false" aria-label="Script address" />
-          {/if}
-          <p class="note">Per-site speed limits, connections, User-Agents and folders are under Sites.</p>
-          <h3>Reconnect</h3>
-          <label for="rc">When a file host says to wait (its limit for your address), run this command</label>
-          <input id="rc" bind:value={draft.reconnect_command} placeholder={'"C:\\Program Files (x86)\\ExpressVPN\\services\\ExpressVPN.CLI.exe" connect smart'} spellcheck="false" />
-          <p class="note">For example your VPN's command line to switch server. It runs at most once a minute; the download tries again after the host's wait.</p>
-        {:else if setTab === "sites"}
-          <p class="note">Rules for one site, in one place. Each applies to the site and its subdomains (example.com covers www. and cdn.); the first that matches wins. Empty fields keep the usual setting.</p>
-          {#each draft.site_limits as sl, i (i)}
-            <div class="site">
-              <div class="site-top">
-                <input bind:value={sl.host} placeholder="example.com" spellcheck="false" aria-label="Site" />
-                <button class="ghost sm danger" onclick={() => draft && (draft.site_limits = draft.site_limits.filter((_, k) => k !== i))} aria-label="Remove {sl.host || 'this site'}"><Icon name="trash" size={13} /></button>
-              </div>
-              <div class="site-grid">
-                <label>Speed limit, KB/s (0: none)<input type="number" min="0" bind:value={sl.kib} /></label>
-                <label>Connections (0: usual)<input type="number" min="0" max="32" bind:value={sl.connections} /></label>
-                <label class="wide">Folder (empty: usual; a name alone is inside the download folder)
-                  <span class="pick"><input bind:value={sl.folder} placeholder="Same as other downloads" spellcheck="false" />
-                    <button class="ghost sm" onclick={async () => { const p = await browse(sl.folder); if (p) sl.folder = p; }} aria-label="Choose a folder"><Icon name="folder" size={13} /></button></span>
-                </label>
-                <label class="wide">User-Agent (empty: the browser's)<input bind:value={sl.user_agent} placeholder="Mozilla/5.0 …" spellcheck="false" /></label>
-              </div>
-            </div>
-          {/each}
-          <button class="ghost" onclick={() => draft && (draft.site_limits = [...draft.site_limits, { host: "", kib: 0, connections: 0, user_agent: "", folder: "" }])}><Icon name="plus" size={15} />Add a site</button>
-          <p class="note">Sites whose downloads stay in the browser, and sites without the video button, are set in the browser extension's options.</p>
+          <section>
+            <h3>Tell me</h3>
+            {@render toggle("notify", "Notify me when a download finishes or fails")}
+            {@render toggle("sound", "Play a sound when a download finishes")}
+            {@render toggle("complete_window", "Open the Download complete window", "", draft.window_after_done === "close")}
+            {#if draft.complete_window && draft.window_after_done !== "close"}
+              {@render num("complete_min_mb", "Only for downloads of at least", "", "MB")}
+            {/if}
+          </section>
+          <section>
+            <h3>Afterwards</h3>
+            {@render seg("app_after_done", "The app", draft.app_after_done === "exit" ? "Closes once nothing is downloading, queued, unpacking or shared. The browser starts it again" : "Hides beside the clock, ready for the next download", [["tray", "Hide"], ["exit", "Close"]])}
+            {@render seg("window_after_done", "The download's own window", draft.window_after_done === "close" ? "Closes as soon as the file is saved" : "Stays, with Open and Open folder", [["show", "Show the file"], ["close", "Close"]])}
+            {@render num("forget_after_days", "Take finished downloads off the list", "The files stay, 0 for never", "days")}
+          </section>
+          <section>
+            <h3>Archives and safety</h3>
+            {@render toggle("extract_archives", "Unpack archives", "zip, 7z, rar and tar, into the same folder")}
+            {@render toggle("delete_archives_after_extract", "Then move the archive to the Recycle Bin", "", !draft.extract_archives)}
+            <label class="row tall">{@render words("Passwords for protected archives", "One per line, tried in order. A download can have its own too, in its details")}
+              <textarea rows="3" spellcheck="false" value={draft.archive_passwords.join("\n")}
+                oninput={(e) => draft && (draft.archive_passwords = e.currentTarget.value.split("\n").map((x) => x.trim()).filter(Boolean))}></textarea></label>
+            {@render toggle("scan_downloads", "Scan each download with Microsoft Defender")}
+          </section>
         {:else if setTab === "schedule"}
-          <label class="check"><input type="checkbox" bind:checked={draft.schedule_enabled} /> Download only between these hours</label>
-          {#if draft.schedule_enabled}
-            <div class="grid2">
-              <div><label for="s1">From</label><input id="s1" type="time" bind:value={draft.schedule_start} /></div>
-              <div><label for="s2">Until</label><input id="s2" type="time" bind:value={draft.schedule_stop} /></div>
-            </div>
-            <div class="days">{#each DAYS as d, i (d)}<label class="day"><input type="checkbox" bind:checked={draft.schedule_days[i]} />{d}</label>{/each}</div>
-            <label for="wd">When everything has finished</label>
-            <select id="wd" bind:value={draft.when_done}><option value="nothing">Do nothing</option><option value="sleep">Put the computer to sleep</option><option value="shutdown">Shut the computer down</option></select>
-          {/if}
-          <label class="check"><input type="checkbox" bind:checked={draft.slow_enabled} /> Go slower during these hours (leave speed for others)</label>
-          {#if draft.slow_enabled}
-            <div class="grid3">
-              <div><label for="w1">From</label><input id="w1" type="time" bind:value={draft.slow_from} /></div>
-              <div><label for="w2">Until</label><input id="w2" type="time" bind:value={draft.slow_to} /></div>
-              <div><label for="w3">Limit (KB/s)</label><input id="w3" type="number" min="16" bind:value={draft.slow_limit_kib} /></div>
-            </div>
-          {/if}
-        {:else if setTab === "torrents"}
-          <div class="grid2">
-            <div><label for="td">Download limit, all torrents (KB/s, 0 = none)</label><input id="td" type="number" min="0" bind:value={draft.torrent_down_kib} /></div>
-            <div><label for="tu">Upload limit, all torrents (KB/s, 0 = none)</label><input id="tu" type="number" min="0" bind:value={draft.torrent_up_kib} /></div>
-          </div>
-          <label class="check"><input type="checkbox" bind:checked={draft.handle_torrents} /> Open magnet links and .torrent files with Ultimate Download Manager</label>
-          <h3>Sharing</h3>
-          <label class="check"><input type="checkbox" bind:checked={draft.seed_when_done} /> Keep sharing torrents after they finish</label>
-          {#if draft.seed_when_done}
-            <div class="grid2">
-              <div><label for="sr">Stop at ratio (0 = never)</label><input id="sr" type="number" min="0" step="0.1" bind:value={draft.seed_ratio} /></div>
-              <div><label for="sm">…or after minutes (0 = never)</label><input id="sm" type="number" min="0" bind:value={draft.seed_minutes} /></div>
-            </div>
-          {/if}
-          <h3>Connection <span class="muted small">(from the next start)</span></h3>
-          <label for="tp">Listening port (0 = pick one at each start)</label>
-          <input id="tp" type="number" min="0" max="65535" bind:value={draft.torrent_port} />
-          <label class="check"><input type="checkbox" bind:checked={draft.torrent_dht} /> Find peers without trackers (DHT)</label>
-          <label class="check"><input type="checkbox" bind:checked={draft.torrent_upnp} /> Ask the router to open the port (UPnP)</label>
-          <label for="bl">IP blocklist file (P2P or eMule .dat, gzipped is fine)</label>
-          <div class="pick">
-            <input id="bl" bind:value={draft.torrent_blocklist} placeholder="None" spellcheck="false" />
-            <button class="ghost" onclick={async () => { const f = await pickFile("Blocklist", ["p2p", "dat", "txt", "gz"]); if (f && draft) draft.torrent_blocklist = f; }}><Icon name="folder" size={15} />Browse</button>
-          </div>
-          <div class="pick">
-            <button class="ghost" onclick={checkPort} disabled={portBusy}><Icon name="link" size={15} />{portBusy ? "Checking…" : "Can peers reach me?"}</button>
-            {#if portSaid}<span class="note" class:ok={portSaid.startsWith("Yes")} class:bad={portSaid.startsWith("No")}>{portSaid}</span>{/if}
-          </div>
-          <h3>Make a .torrent</h3>
-          <div class="pick">
-            <input bind:value={ctSource} placeholder="The file or folder to share" spellcheck="false" aria-label="File or folder" />
-            <button class="ghost" onclick={async () => { const f = await pickFile("File", ["*"]); if (f) ctSource = f; }}>File…</button>
-            <button class="ghost" onclick={async () => { const f = await browse(""); if (f) ctSource = f; }}>Folder…</button>
-          </div>
-          <textarea rows="2" bind:value={ctTrackers} placeholder="Trackers, one per line (udp://tracker.opentrackr.org:1337/announce)" spellcheck="false"></textarea>
-          <div class="pick">
-            <label class="check"><input type="checkbox" bind:checked={ctSeed} /> Share it now</label>
-            <button class="primary" disabled={!ctSource.trim() || ctBusy} onclick={makeTorrent}>{ctBusy ? "Making…" : "Make .torrent…"}</button>
-          </div>
-          {#if ctSaid}<p class="note mono">{ctSaid}</p>{/if}
-          <h3>RSS feeds</h3>
-          <p class="note">New items whose title has all the words are added as torrents. A feed's first check only marks what's already there.</p>
-          {#each draft.feeds as f, i (i)}
-            <div class="feed">
-              <div class="grid2">
-                <input bind:value={f.name} placeholder="Name" aria-label="Feed name" />
-                <input bind:value={f.url} placeholder="https://…/rss" spellcheck="false" aria-label="Feed address" />
-                <input bind:value={f.filter} placeholder="Must have (words, * ok)" spellcheck="false" aria-label="Words the title must have" />
-                <input bind:value={f.exclude} placeholder="Must not have" spellcheck="false" aria-label="Words the title must not have" />
+          <section>
+            <h3>Hours</h3>
+            {@render toggle("schedule_enabled", "Download only between these hours")}
+            {#if draft.schedule_enabled}
+              <div class="row">{@render words("Hours", "")}<span class="times"><input type="time" bind:value={draft.schedule_start} aria-label="From" />to<input type="time" bind:value={draft.schedule_stop} aria-label="Until" /></span></div>
+              <div class="row">{@render words("Days", "")}<span class="days">{#each DAYS as d, i (d)}<label class:on={draft.schedule_days[i]}><input type="checkbox" bind:checked={draft.schedule_days[i]} />{d}</label>{/each}</span></div>
+              <label class="row">{@render words("When everything has finished", "")}<select bind:value={draft.when_done}><option value="nothing">Do nothing</option><option value="sleep">Put the computer to sleep</option><option value="shutdown">Shut the computer down</option></select></label>
+            {/if}
+            {@render toggle("slow_enabled", "Go slower during these hours", "Leaves speed for everyone else")}
+            {#if draft.slow_enabled}
+              <div class="row">{@render words("Slow hours", "")}<span class="times"><input type="time" bind:value={draft.slow_from} aria-label="From" />to<input type="time" bind:value={draft.slow_to} aria-label="Until" /></span></div>
+              {@render num("slow_limit_kib", "Limit in those hours", "", "KB/s", 16)}
+            {/if}
+          </section>
+          <section>
+            <h3>Queues</h3>
+            <p class="note">Each queue runs its own number of downloads at once, in its own hours if you set them. Right-click downloads to move them into one</p>
+            {#each draft.queues as q, i (q.id)}
+              <div class="item line">
+                <input bind:value={q.name} placeholder="Tonight" aria-label="Queue name" />
+                <span class="num"><input type="number" min="1" max="16" bind:value={q.parallel} aria-label="At once" /><i>at once</i></span>
+                <span class="times"><input type="time" bind:value={q.from} aria-label="From" />to<input type="time" bind:value={q.to} aria-label="To" /></span>
+                {@render bin("Remove queue", () => draft && (draft.queues = draft.queues.filter((_, k) => k !== i)))}
               </div>
-              <div class="pick">
-                <input bind:value={f.folder} placeholder="Folder (the download folder if empty)" spellcheck="false" aria-label="Folder" />
-                <label class="check"><input type="checkbox" bind:checked={f.enabled} /> On</label>
-                <button class="ghost sm" onclick={() => previewFeedItems(f.url, f.filter, f.exclude)}>Preview</button>
-                <button class="ghost sm danger" onclick={() => draft && (draft.feeds = draft.feeds.filter((_, k) => k !== i))}>Remove</button>
+            {/each}
+            <button class="ghost add" onclick={() => draft && (draft.queues = [...draft.queues, { id: `q${Date.now().toString(36)}`, name: draft.queues.length ? `Queue ${draft.queues.length + 1}` : "Tonight", parallel: 2, paused: false, from: "", to: "" }])}><Icon name="plus" size={15} />Add a queue</button>
+          </section>
+        {:else if setTab === "look"}
+          <section>
+            <h3>Theme</h3>
+            <div class="looks" role="radiogroup" aria-label="Theme">
+              {#each THEMES as t (t.id)}
+                <label class:on={draft.theme === t.id}>
+                  <input type="radio" name="theme" value={t.id} bind:group={draft.theme} />
+                  <span class="mini" style="--b:{t.bg};--r:{t.rail};--h:{t.hero};--l:{t.line}" class:half={t.id === "system"}><i></i><u></u><u></u><s></s></span>
+                  <b>{t.name}</b><small>{t.note}</small>
+                </label>
+              {/each}
+            </div>
+          </section>
+          <section>
+            <div class="row">
+              {@render words("Accent colour", "Progress, the selection and the speed line")}
+              <span class="accents" role="radiogroup" aria-label="Accent colour">
+                <button class="sw own" class:on={!draft.accent} role="radio" aria-checked={!draft.accent} onclick={() => draft && (draft.accent = "")}>Theme's own</button>
+                {#each ACCENTS as a (a.id)}
+                  <button class="sw" class:on={draft.accent === a.id} role="radio" aria-checked={draft.accent === a.id} title={a.name} aria-label={a.name} style="--sw:{a.color}" onclick={() => draft && (draft.accent = a.id)}></button>
+                {/each}
+              </span>
+            </div>
+            {@render seg("layout", "Main window", draft.layout === "table" ? "A compact list, for long queues" : "A cover for each download", [["shelf", "Shelf"], ["table", "List"]])}
+            {@render toggle("float_window", "Floating window", "A small bubble over other windows with the speed. Drop links on it")}
+            {@render toggle("tray_speed", "Speed on the icon beside the clock")}
+          </section>
+        {:else if setTab === "network"}
+          <section>
+            <h3>Connection</h3>
+            <label class="row">{@render words("Download only through", draft.adapter ? "If this adapter goes off, downloads stop instead of using your normal connection. Torrents follow from the next start" : "To use only your VPN, connect it first, then pick it here")}
+              <select bind:value={draft.adapter}>
+                <option value="">Any connection</option>
+                {#each adapters as a (a.name)}<option value={a.name}>{a.description ? `${a.description} (${a.name})` : a.name}{a.up ? "" : " (off)"}</option>{/each}
+              </select></label>
+            <label class="row">{@render words("Proxy", proxyKind(draft.proxy) === "manual" ? "SOCKS5 also carries torrents, from the next start. HTTP carries downloads only" : "")}
+              <select value={proxyKind(draft.proxy)} onchange={(e) => draft && (draft.proxy = proxyFor(e.currentTarget.value, draft.proxy))}>
+                <option value="none">No proxy</option>
+                <option value="system">Windows' proxy settings</option>
+                <option value="manual">HTTP or SOCKS proxy</option>
+                <option value="pac">Automatic script (PAC)</option>
+              </select></label>
+            {#if proxyKind(draft.proxy) === "manual"}
+              <label class="row tall">{@render words("Proxy address", "")}<input bind:value={draft.proxy} placeholder="socks5://user:pass@127.0.0.1:1080" spellcheck="false" /></label>
+            {:else if proxyKind(draft.proxy) === "pac"}
+              <label class="row tall">{@render words("Script address", "")}<input value={draft.proxy.slice(4)} oninput={(e) => draft && (draft.proxy = `pac:${e.currentTarget.value}`)} placeholder="http://wpad/wpad.dat" spellcheck="false" /></label>
+            {/if}
+          </section>
+          <section>
+            <h3>Reconnect</h3>
+            <label class="row tall">{@render words("Run this when a file host says to wait", "For example your VPN's command to switch server. Runs at most once a minute, then the download tries again")}
+              <input bind:value={draft.reconnect_command} placeholder={'"C:\\Program Files (x86)\\ExpressVPN\\services\\ExpressVPN.CLI.exe" connect smart'} spellcheck="false" /></label>
+          </section>
+        {:else if setTab === "sites"}
+          <section>
+            <p class="note">Settings for one site and its subdomains. The first match wins, and empty fields keep the usual setting</p>
+            {#each draft.site_limits as sl, i (i)}
+              <div class="item">
+                <div class="line">
+                  <input bind:value={sl.host} placeholder="example.com" spellcheck="false" aria-label="Site" />
+                  {@render bin(`Remove ${sl.host || "this site"}`, () => draft && (draft.site_limits = draft.site_limits.filter((_, k) => k !== i)))}
+                </div>
+                <label class="row">{@render words("Speed limit", "0 for none")}<span class="num"><input type="number" min="0" bind:value={sl.kib} /><i>KB/s</i></span></label>
+                <label class="row">{@render words("Connections", "0 for the usual")}<span class="num"><input type="number" min="0" max="32" bind:value={sl.connections} /><i></i></span></label>
+                <div class="row"><label class="txt" for="sf{i}"><b>Folder</b><small>A name alone is inside the download folder</small></label>
+                  <span class="path"><input id="sf{i}" bind:value={sl.folder} placeholder="Same as other downloads" spellcheck="false" /><button class="ghost" onclick={async () => { const p = await browse(sl.folder); if (p) sl.folder = p; }}>Browse</button></span></div>
+                <label class="row">{@render words("User-Agent", "")}<input class="long" bind:value={sl.user_agent} placeholder="The browser's" spellcheck="false" /></label>
               </div>
-            </div>
-          {/each}
-          {#if feedPreview}
-            <div class="feed-preview">
-              <b>{feedPreview.length} items{feedPreview.length ? `, ${feedPreview.filter((x) => x.match).length} match` : ""}</b>
-              {#each feedPreview.slice(0, 12) as it (it.guid)}<div class:muted={!it.match}>{it.match ? "✓" : "·"} {it.title}</div>{/each}
-            </div>
-          {/if}
-          <div class="pick">
-            <button class="ghost" onclick={() => draft && (draft.feeds = [...draft.feeds, { url: "", name: "", filter: "", exclude: "", folder: "", enabled: true }])}><Icon name="plus" size={15} />Add a feed</button>
-            <label for="rm" class="inline">Check every</label><input id="rm" class="narrow" type="number" min="5" bind:value={draft.rss_minutes} /><span class="muted">minutes</span>
-          </div>
+            {/each}
+            <button class="ghost add" onclick={() => draft && (draft.site_limits = [...draft.site_limits, { host: "", kib: 0, connections: 0, user_agent: "", folder: "" }])}><Icon name="plus" size={15} />Add a site</button>
+            <p class="note">To leave a site's downloads to the browser, or hide its video button, use the browser extension's options</p>
+          </section>
         {:else if setTab === "rules"}
-          <p class="note">Rules apply to new links, top to bottom; the first that matches the site and the file name wins.</p>
-          {#each draft.rules as r, i (i)}
-            <div class="rule">
-              <label class="check"><input type="checkbox" bind:checked={r.enabled} aria-label="Rule on" /></label>
-              <input bind:value={r.host} placeholder="Site (e.g. 1fichier.com), any if empty" spellcheck="false" aria-label="Site" />
-              <input bind:value={r.name} placeholder="Name, e.g. *.nfo" spellcheck="false" aria-label="File name pattern" />
-              <select bind:value={r.action} aria-label="What to do">
-                <option value="folder">Save in folder</option>
-                <option value="paused">Add paused</option>
-                <option value="skip">Don't add</option>
-              </select>
-              <input bind:value={r.folder} placeholder="Folder" disabled={r.action !== "folder"} spellcheck="false" aria-label="Folder" />
-              <button class="ghost sm danger" onclick={() => draft && (draft.rules = draft.rules.filter((_, k) => k !== i))} aria-label="Remove rule"><Icon name="trash" size={13} /></button>
-            </div>
-          {/each}
-          <button class="ghost" onclick={() => draft && (draft.rules = [...draft.rules, { enabled: true, host: "", name: "", action: "folder", folder: "" }])}><Icon name="plus" size={15} />Add a rule</button>
-          <h3>Convert when finished</h3>
-          <p class="note">Videos and songs from matching sites are converted with FFmpeg into a new file beside them.</p>
-          {#each draft.auto_convert as ac, i (i)}
-            <div class="rule conv">
-              <label class="check"><input type="checkbox" bind:checked={ac.enabled} aria-label="On" /></label>
-              <input bind:value={ac.host} placeholder="Site (any if empty)" spellcheck="false" aria-label="Site" />
-              <select bind:value={ac.category} aria-label="Type"><option value="">Video and music</option><option value="video">Video</option><option value="music">Music</option></select>
-              <select bind:value={ac.preset} aria-label="Convert to">
-                <option value="mp3">MP3</option><option value="m4a">M4A</option><option value="flac">FLAC</option><option value="mp4">MP4</option><option value="mp4-720">MP4 720p</option><option value="gif">GIF</option>
-              </select>
-              <label class="check small"><input type="checkbox" bind:checked={ac.delete_original} /> Delete original</label>
-              <button class="ghost sm danger" onclick={() => draft && (draft.auto_convert = draft.auto_convert.filter((_, k) => k !== i))} aria-label="Remove"><Icon name="trash" size={13} /></button>
-            </div>
-          {/each}
-          <button class="ghost" onclick={() => draft && (draft.auto_convert = [...draft.auto_convert, { enabled: true, host: "", category: "", preset: "mp3", delete_original: false }])}><Icon name="plus" size={15} />Add a conversion</button>
+          <section>
+            <h3>New links</h3>
+            <p class="note">Checked from top to bottom. The first rule that matches the site and the file name wins</p>
+            {#each draft.rules as r, i (i)}
+              <div class="item line">
+                <input class="switch" type="checkbox" role="switch" bind:checked={r.enabled} aria-label="Rule on" />
+                <input bind:value={r.host} placeholder="Any site" spellcheck="false" aria-label="Site" />
+                <input bind:value={r.name} placeholder="Name, like *.nfo" spellcheck="false" aria-label="File name pattern" />
+                <select bind:value={r.action} aria-label="What to do"><option value="folder">Save in</option><option value="paused">Add paused</option><option value="skip">Don't add</option></select>
+                {#if r.action === "folder"}<input bind:value={r.folder} placeholder="Folder" spellcheck="false" aria-label="Folder" />{/if}
+                {@render bin("Remove rule", () => draft && (draft.rules = draft.rules.filter((_, k) => k !== i)))}
+              </div>
+            {/each}
+            <button class="ghost add" onclick={() => draft && (draft.rules = [...draft.rules, { enabled: true, host: "", name: "", action: "folder", folder: "" }])}><Icon name="plus" size={15} />Add a rule</button>
+          </section>
+          <section>
+            <h3>Convert when finished</h3>
+            <p class="note">Videos and songs from matching sites are converted into a new file beside the original</p>
+            {#each draft.auto_convert as ac, i (i)}
+              <div class="item line">
+                <input class="switch" type="checkbox" role="switch" bind:checked={ac.enabled} aria-label="On" />
+                <input bind:value={ac.host} placeholder="Any site" spellcheck="false" aria-label="Site" />
+                <select bind:value={ac.category} aria-label="Type"><option value="">Video and music</option><option value="video">Video</option><option value="music">Music</option></select>
+                <select bind:value={ac.preset} aria-label="Convert to"><option value="mp3">MP3</option><option value="m4a">M4A</option><option value="flac">FLAC</option><option value="mp4">MP4</option><option value="mp4-720">MP4 720p</option><option value="gif">GIF</option></select>
+                <label class="tick"><input type="checkbox" bind:checked={ac.delete_original} />Delete original</label>
+                {@render bin("Remove", () => draft && (draft.auto_convert = draft.auto_convert.filter((_, k) => k !== i)))}
+              </div>
+            {/each}
+            <button class="ghost add" onclick={() => draft && (draft.auto_convert = [...draft.auto_convert, { enabled: true, host: "", category: "", preset: "mp3", delete_original: false }])}><Icon name="plus" size={15} />Add a conversion</button>
+          </section>
+        {:else if setTab === "torrents"}
+          <section>
+            <h3>Torrents</h3>
+            {@render toggle("handle_torrents", "Open magnet links and .torrent files here")}
+            {@render num("torrent_down_kib", "Download limit", "All torrents together, 0 for none", "KB/s")}
+            {@render num("torrent_up_kib", "Upload limit", "All torrents together, 0 for none", "KB/s")}
+            {@render toggle("seed_when_done", "Keep sharing after they finish")}
+            {#if draft.seed_when_done}
+              {@render num("seed_ratio", "Stop at ratio", "0 for never", "", 0, 9999, 0.1)}
+              {@render num("seed_minutes", "Or after", "0 for never", "min")}
+            {/if}
+          </section>
+          <section>
+            <h3>Finding peers</h3>
+            <p class="note">Changes here apply from the next start</p>
+            {@render num("torrent_port", "Listening port", "0 picks one at each start", "", 0, 65535)}
+            {@render toggle("torrent_dht", "Find peers without trackers", "DHT")}
+            {@render toggle("torrent_upnp", "Ask the router to open the port", "UPnP")}
+            <div class="row"><label class="txt" for="bl"><b>IP blocklist</b><small>P2P or eMule .dat file, gzipped is fine</small></label>
+              <span class="path"><input id="bl" bind:value={draft.torrent_blocklist} placeholder="None" spellcheck="false" /><button class="ghost" onclick={async () => { const f = await pickFile("Blocklist", ["p2p", "dat", "txt", "gz"]); if (f && draft) draft.torrent_blocklist = f; }}>Browse</button></span></div>
+            <div class="row"><span class="txt"><b>Can peers reach me?</b>{#if portSaid}<small class:ok={portSaid.startsWith("Yes")} class:bad={portSaid.startsWith("No")} role="status">{portSaid}</small>{/if}</span>
+              <button class="ghost" onclick={checkPort} disabled={portBusy}>{portBusy ? "Checking…" : "Check"}</button></div>
+          </section>
+          <section>
+            <h3>RSS feeds</h3>
+            <p class="note">New items whose title has all the words are added as torrents. A feed's first check only marks what is already there</p>
+            {#each draft.feeds as f, i (i)}
+              <div class="item">
+                <div class="line"><input class="switch" type="checkbox" role="switch" bind:checked={f.enabled} aria-label="Feed on" /><input bind:value={f.name} placeholder="Name" aria-label="Feed name" /><input bind:value={f.url} placeholder="https://…/rss" spellcheck="false" aria-label="Feed address" />{@render bin("Remove feed", () => draft && (draft.feeds = draft.feeds.filter((_, k) => k !== i)))}</div>
+                <div class="line"><input bind:value={f.filter} placeholder="Must have (words, * ok)" spellcheck="false" aria-label="Words the title must have" /><input bind:value={f.exclude} placeholder="Must not have" spellcheck="false" aria-label="Words the title must not have" /></div>
+                <div class="line"><input bind:value={f.folder} placeholder="The download folder" spellcheck="false" aria-label="Folder" /><button class="ghost" onclick={() => previewFeedItems(f.url, f.filter, f.exclude)}>Preview</button></div>
+              </div>
+            {/each}
+            {#if feedPreview}
+              <div class="feed-preview">
+                <b>{feedPreview.length} items{feedPreview.length ? `, ${feedPreview.filter((x) => x.match).length} match` : ""}</b>
+                {#each feedPreview.slice(0, 12) as it (it.guid)}<div class:muted={!it.match}>{it.match ? "✓" : "·"} {it.title}</div>{/each}
+              </div>
+            {/if}
+            <button class="ghost add" onclick={() => draft && (draft.feeds = [...draft.feeds, { url: "", name: "", filter: "", exclude: "", folder: "", enabled: true }])}><Icon name="plus" size={15} />Add a feed</button>
+            {#if draft.feeds.length}{@render num("rss_minutes", "Check every", "", "min", 5)}{/if}
+          </section>
+          <section>
+            <h3>Make a .torrent</h3>
+            <div class="row"><label class="txt" for="cts"><b>File or folder to share</b></label>
+              <span class="path"><input id="cts" bind:value={ctSource} spellcheck="false" /><button class="ghost" onclick={async () => { const f = await pickFile("File", ["*"]); if (f) ctSource = f; }}>File</button><button class="ghost" onclick={async () => { const f = await browse(""); if (f) ctSource = f; }}>Folder</button></span></div>
+            <label class="row tall">{@render words("Trackers", "One per line")}<textarea rows="2" bind:value={ctTrackers} placeholder="udp://tracker.opentrackr.org:1337/announce" spellcheck="false"></textarea></label>
+            <label class="row">{@render words("Share it now", "")}<input class="switch" type="checkbox" role="switch" bind:checked={ctSeed} /></label>
+            <button class="ghost add" disabled={!ctSource.trim() || ctBusy} onclick={makeTorrent}>{ctBusy ? "Making…" : "Make .torrent"}</button>
+            {#if ctSaid}<p class="note mono" role="status">{ctSaid}</p>{/if}
+          </section>
         {:else if setTab === "accounts"}
-          <p class="note">A debrid account (Real-Debrid, AllDebrid, Premiumize) downloads file-host links (1fichier, Rapidgator, ddownload, katfile…) at full speed with every connection. Ultimate Download Manager keeps the key in Windows Credential Manager. Without one, those hosts open in a browser window where you wait and solve their captcha, and Ultimate Download Manager takes the file from there.</p>
-          {#each accounts as a (a.id)}
-            <div class="acc"><Icon name="done" size={15} /><b>{a.service}</b><span>{a.user}</span><button class="ghost sm" onclick={async () => { try { await api.removeAccount(a.id); accounts = accounts.filter((x) => x.id !== a.id); } catch (e) { say(String(e), true); } }}>Remove</button></div>
-          {/each}
-          <div class="grid-acc">
-            <select bind:value={accService} aria-label="Service"><option>Real-Debrid</option><option>AllDebrid</option><option>Premiumize</option></select>
-            <input type="password" bind:value={accKey} placeholder="API key" aria-label="API key" autocomplete="off" />
-            <button class="ghost" onclick={addAccount} disabled={accBusy || !accKey.trim()}>{accBusy ? "Checking…" : "Add"}</button>
-          </div>
-          <button class="linkish" onclick={() => run(api.openWeb(KEY_PAGES[accService]))}>Where do I find my {accService} API key?</button>
+          <section>
+            <p class="note">With a Real-Debrid, AllDebrid or Premiumize account, links from file hosts such as 1fichier and Rapidgator download at full speed. Without one, those hosts open in a browser window where you wait and solve their captcha, and the file is taken from there</p>
+            {#each accounts as a (a.id)}
+              <div class="row"><span class="txt"><b>{a.service}</b><small>{a.user}</small></span><button class="ghost" onclick={async () => { try { await api.removeAccount(a.id); accounts = accounts.filter((x) => x.id !== a.id); } catch (e) { say(String(e), true); } }}>Remove</button></div>
+            {/each}
+          </section>
+          <section>
+            <h3>Add an account</h3>
+            <label class="row">{@render words("Service", "")}<select bind:value={accService}><option>Real-Debrid</option><option>AllDebrid</option><option>Premiumize</option></select></label>
+            <div class="row"><label class="txt" for="akey"><b>API key</b><small>Kept in Windows Credential Manager</small></label>
+              <span class="path"><input id="akey" type="password" bind:value={accKey} autocomplete="off" /><button class="ghost" onclick={addAccount} disabled={accBusy || !accKey.trim()}>{accBusy ? "Checking…" : "Add"}</button></span></div>
+            <button class="linkish" onclick={() => run(api.openWeb(KEY_PAGES[accService]))}>Find my {accService} API key</button>
+          </section>
         {:else if setTab === "remote"}
-          <label class="check"><input type="checkbox" bind:checked={draft.remote_on} /> Let my phone add and control downloads over the home Wi-Fi (paired phones only)</label>
-          {#if remote && draft.remote_on}
-            <p class="note">Status: {remote.status}. Save first, then pair.</p>
-            {#each remote.urls as u (u)}<p class="note mono">{u}</p>{/each}
-            <button class="ghost" onclick={async () => { pairCode = await api.remotePair(); remote = await api.remoteInfo(); }}><Icon name="link" size={15} />Pair a phone</button>
-            {#if pairCode}<p class="code">Open the address above on your phone and enter <b>{pairCode}</b> (works once, for a few minutes). Accept the certificate warning the first time: Ultimate Download Manager made its own certificate.</p>{/if}
-            {#each remote.devices as [id, name] (id)}
-              <div class="acc"><Icon name="done" size={15} /><b>{name}</b><span></span><button class="ghost sm" onclick={async () => { await api.remoteForget(id); remote = await api.remoteInfo(); }}>Forget</button></div>
-            {/each}
-          {/if}
+          <section>
+            {@render toggle("remote_on", "Control downloads from my phone", "Over the home Wi-Fi, for paired phones only")}
+            {#if remote && draft.remote_on}
+              <div class="row"><span class="txt"><b>Pair a phone</b><small>Save first, then pair. Status: {remote.status}</small></span><button class="ghost" onclick={async () => { pairCode = await api.remotePair(); remote = await api.remoteInfo(); }}>Pair</button></div>
+              {#each remote.urls as u (u)}<p class="note mono">{u}</p>{/each}
+              {#if pairCode}<p class="code">Open the address above on your phone and enter <b>{pairCode}</b> (works once, for a few minutes). Accept the certificate warning the first time: Ultimate Download Manager made its own certificate.</p>{/if}
+              {#each remote.devices as [id, name] (id)}
+                <div class="row"><span class="txt"><b>{name}</b></span><button class="ghost" onclick={async () => { await api.remoteForget(id); remote = await api.remoteInfo(); }}>Forget</button></div>
+              {/each}
+            {/if}
+          </section>
         {:else if setTab === "app"}
-          <label for="th">Theme</label>
-          <select id="th" bind:value={draft.theme}><option value="dock">Dock (graphite and amber)</option><option value="dark">Obsidian (black)</option><option value="light">Light</option><option value="system">Follow Windows (Obsidian or Light)</option></select>
-          <span class="acc-head">Accent colour <span class="muted small">progress, the selection, the speed line</span></span>
-          <div class="accents" role="radiogroup" aria-label="Accent colour">
-            <button class="sw own" class:on={!draft.accent} role="radio" aria-checked={!draft.accent} title="The theme's own" aria-label="The theme's own"
-              onclick={() => draft && (draft.accent = "")}><span>Auto</span></button>
-            {#each ACCENTS as a (a.id)}
-              <button class="sw" class:on={draft.accent === a.id} role="radio" aria-checked={draft.accent === a.id} title={a.name} aria-label={a.name}
-                style="--sw:{a.color}" onclick={() => draft && (draft.accent = a.id)}></button>
-            {/each}
-          </div>
-          <label for="lay">Main window layout</label>
-          <select id="lay" bind:value={draft.layout}><option value="split">List and detail (larger)</option><option value="table">Table (compact)</option></select>
-          <label class="check"><input type="checkbox" bind:checked={draft.autostart} /> Start with Windows (in the notification area)</label>
-          <label class="check"><input type="checkbox" bind:checked={draft.txt_menu} /> "Download links with Ultimate Download Manager" when I right-click a text file</label>
-          <label class="check"><input type="checkbox" bind:checked={draft.close_to_tray} /> Keep running in the notification area when the window is closed</label>
-          <label class="check"><input type="checkbox" bind:checked={draft.float_window} /> Floating window: a small bubble on top of other windows with the speed and what is downloading (drop links on it)</label>
-          <label class="check"><input type="checkbox" bind:checked={draft.tray_speed} /> Show the speed on the notification-area icon</label>
-          <h3>Updates</h3>
-          <label for="urepo">Releases repository on GitHub (public, holds only releases)</label>
-          <input id="urepo" bind:value={draft.update_repo} placeholder="yourname/ultimate-download-manager-releases" spellcheck="false" />
-          <label class="check"><input type="checkbox" bind:checked={draft.check_updates} /> Look for an update when Ultimate Download Manager starts</label>
-          <div class="pick"><button class="ghost" onclick={checkUpdate}><Icon name="retry" size={15} />Check now</button>{#if update}<button class="primary" onclick={installUpdate}>Install {update.version}</button>{/if}</div>
-          {#if updateMsg}<p class="note">{updateMsg}</p>{/if}
-          <h3>Video tools</h3>
-          <p class="note">yt-dlp {toolVersions?.ytdlp ?? "not installed"} · FFmpeg {toolVersions?.ffmpeg ?? "not installed"} · gallery-dl installs itself the first time you download a gallery</p>
-          <button class="ghost" onclick={installTools} disabled={installing}><Icon name="retry" size={15} />{installing ? "Installing…" : toolVersions?.ytdlp ? "Update yt-dlp and FFmpeg" : "Install yt-dlp and FFmpeg"}</button>
-          <h3>Backup</h3>
-          <div class="pick">
-            <button class="ghost" onclick={doExport}><Icon name="down" size={15} />Save settings and list…</button>
-            <button class="ghost" onclick={doImport}><Icon name="open" size={15} />Restore from a backup…</button>
-          </div>
-          <h3>Crash reports</h3>
-          <p class="note">If the app ever closes unexpectedly, a report is saved on this computer. Nothing is sent anywhere</p>
-          <div class="pick">
-            <button class="ghost" onclick={() => api.openCrashReports().catch((e) => say(String(e), true))}><Icon name="folder" size={15} />Open crash reports</button>
-            <button class="ghost" onclick={doDiagnostics}><Icon name="down" size={15} />Export diagnostics…</button>
-          </div>
-          <p class="note">Diagnostics: the logs, crash reports and settings in one .zip to attach to a bug report. Your Windows user name, passwords and logins are taken out; the logs still name the sites you downloaded from.</p>
+          <section>
+            <h3>Windows</h3>
+            {@render toggle("autostart", "Start with Windows", "Hidden beside the clock")}
+            {@render toggle("close_to_tray", "Keep running when the window is closed")}
+            {@render toggle("txt_menu", "Add to the right-click menu of text files", "Downloads the links inside")}
+          </section>
+          <section>
+            <h3>Updates</h3>
+            {@render toggle("check_updates", "Look for updates when the app starts")}
+            <div class="row"><span class="txt"><b>Ultimate Download Manager</b>{#if updateMsg}<small role="status">{updateMsg}</small>{/if}</span>
+              <span class="btns"><button class="ghost" onclick={checkUpdate}>Check now</button>{#if update}<button class="primary" onclick={installUpdate}>Install {update.version}</button>{/if}</span></div>
+            <label class="row">{@render words("Releases repository", "On GitHub, public")}<input class="long" bind:value={draft.update_repo} placeholder="name/repository" spellcheck="false" /></label>
+            <div class="row"><span class="txt"><b>Video tools</b><small>yt-dlp {toolVersions?.ytdlp ?? "not installed"}, FFmpeg {toolVersions?.ffmpeg ?? "not installed"}</small></span>
+              <button class="ghost" onclick={installTools} disabled={installing}>{installing ? "Installing…" : toolVersions?.ytdlp ? "Update" : "Install"}</button></div>
+          </section>
+          <section>
+            <h3>Backup and reports</h3>
+            <div class="row">{@render words("Settings and unfinished downloads", "")}<span class="btns"><button class="ghost" onclick={doExport}>Save a copy</button><button class="ghost" onclick={doImport}>Restore</button></span></div>
+            <div class="row">{@render words("Crash reports", "Saved on this computer only, never sent")}<button class="ghost" onclick={() => api.openCrashReports().catch((e) => say(String(e), true))}>Open folder</button></div>
+            <div class="row">{@render words("Diagnostics for a bug report", "Logs and settings in one .zip, without your user name, passwords or logins. The logs still name the sites you downloaded from")}<button class="ghost" onclick={doDiagnostics}>Export</button></div>
+          </section>
         {/if}
       </div>
-    </div>
-    <div class="row-btns">
-      <button class="ghost" onclick={() => onclose()}>Cancel</button>
-      <button class="primary" onclick={saveSettings}>Save</button>
+      <footer><button class="ghost" onclick={() => onclose()}>Cancel</button><button class="primary" onclick={saveSettings}>Save</button></footer>
     </div>
   </div>
 {/if}
+
+<style>
+  .settings.dialog { top: 50%; translate: 0 -50%; width: min(940px, calc(100vw - 32px)); height: min(700px, calc(100vh - 48px)); max-height: none; padding: 0; gap: 0; display: grid; grid-template: minmax(0, 1fr) / 212px minmax(0, 1fr); overflow: hidden; }
+  .set-nav { background: var(--rail); border-right: 1px solid var(--line); padding: 20px 10px 12px; display: flex; flex-direction: column; gap: 2px; overflow: auto; }
+  .set-nav h2 { padding: 0 10px 14px; }
+  .set-nav button { flex: none; display: flex; align-items: center; gap: 11px; height: 36px; padding: 0 10px; border: 0; border-radius: 8px; background: none; color: var(--text-2); font-size: 14px; text-align: left; }
+  .set-nav button.gap { margin-top: 14px; }
+  .set-nav button:hover { background: var(--card-hover); color: var(--text); }
+  .set-nav button.on { background: var(--sel); color: var(--text); }
+  .set-main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
+  header { display: flex; justify-content: space-between; align-items: center; padding: 16px 16px 12px 28px; }
+  .set-pane { overflow: auto; padding: 0 28px 24px; scrollbar-gutter: stable; }
+  footer { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 28px; border-top: 1px solid var(--line); }
+
+  section + section { margin-top: 28px; }
+  .set-pane h3 { margin: 0 0 4px; font-size: 15px; }
+  .set-pane .note { padding: 2px 0 10px; line-height: 1.5; max-width: 66ch; }
+  .set-pane .note + .note { padding-top: 0; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 48px; padding: 7px 0; margin: 0; border-bottom: 1px solid var(--line); color: var(--text-2); font-size: 14px; }
+  section > .row:last-child { border-bottom: 0; }
+  .row.off { opacity: 0.5; }
+  .row.tall { flex-direction: column; align-items: stretch; gap: 8px; padding: 12px 0; }
+  .txt { display: flex; flex-direction: column; gap: 1px; min-width: 0; margin: 0; }
+  .txt b { font-weight: 500; font-size: 14px; color: var(--text); }
+  .txt small { font-size: 12.5px; line-height: 1.45; color: var(--muted); max-width: 52ch; overflow-wrap: anywhere; }
+  .txt small.ok { color: var(--up); }
+  .txt small.bad { color: var(--down); }
+  .row > :not(.txt) { flex: none; }
+  .row.tall > :not(.txt) { width: 100%; }
+
+  /* The controls: one height, as wide as what goes in them. */
+  .settings .set-pane input:not([type="checkbox"]):not([type="radio"]), .settings .set-pane select { height: 34px; padding: 0 10px; border-radius: 8px; font-size: 13.5px; }
+  .settings .set-pane input:focus-visible, .settings .set-pane select:focus-visible, .settings .set-pane textarea:focus-visible { border-color: var(--hero); }
+  .settings .row > select { width: 250px; }
+  .settings .set-pane .row > input.mid { width: 210px; }
+  .settings .set-pane .row > input.long { width: 300px; }
+  .path { display: flex; gap: 8px; width: 380px; }
+  .path input { flex: 1; min-width: 0; }
+  .btns { display: flex; gap: 8px; }
+  .set-pane .ghost, .set-pane .primary { height: 34px; padding: 0 14px; border-radius: 8px; font-size: 13.5px; }
+  .set-pane .add { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; }
+  .add + .note { margin-top: 12px; }
+  .linkish { margin-top: 8px; }
+
+  .num { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+  .settings .set-pane .num input:not([type="checkbox"]):not([type="radio"]) { width: 84px; text-align: right; }
+  .num input::-webkit-inner-spin-button { display: none; }
+  .num i { font-style: normal; white-space: nowrap; }
+  .num i:empty { display: none; }
+  .times { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+  .settings .set-pane .times input:not([type="checkbox"]):not([type="radio"]) { width: 126px; }
+
+  .switch { appearance: none; flex: none; width: 38px; height: 22px; margin: 0; border-radius: 11px; background: var(--line3); position: relative; cursor: pointer; transition: background-color var(--t-fast) var(--ease); }
+  .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--text); transition: transform var(--t-fast) var(--ease); }
+  .switch:checked { background: var(--hero); }
+  .switch:checked::after { background: var(--hero-text); transform: translateX(16px); }
+  .switch:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  .switch:disabled { cursor: not-allowed; }
+
+  .seg, .days { display: flex; padding: 3px; gap: 2px; border-radius: 9px; background: var(--field); border: 1px solid var(--line2); }
+  .seg label, .days label { position: relative; margin: 0; height: 28px; padding: 0 12px; display: flex; align-items: center; border-radius: 6px; color: var(--muted); font-size: 13.5px; cursor: pointer; }
+  .days label { padding: 0 9px; }
+  .seg input, .days input, .looks input { position: absolute; opacity: 0; width: 0; height: 0; }
+  .seg label:hover, .days label:hover { color: var(--text); }
+  .seg label.on, .days label.on { background: var(--sel); color: var(--text); }
+  .seg label:has(:focus-visible), .days label:has(:focus-visible), .looks label:has(:focus-visible) .mini { outline: 2px solid var(--text); outline-offset: 1px; }
+
+  /* A queue, a site, a rule, a feed. */
+  .item { display: flex; flex-direction: column; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .line { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+  .settings .set-pane .line > input:not(.switch), .settings .set-pane .line > select { flex: 1 1 0; width: 0; min-width: 0; }
+  .item > .row:last-child { border-bottom: 0; }
+  .item > .row { padding: 2px 0; min-height: 40px; }
+  .tick { display: flex; align-items: center; gap: 7px; margin: 0; white-space: nowrap; color: var(--text-2); }
+
+  .looks { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; padding-top: 6px; }
+  .looks label { position: relative; margin: 0; display: flex; flex-direction: column; cursor: pointer; }
+  .looks b { margin-top: 8px; font-weight: 500; font-size: 13.5px; color: var(--text); }
+  .looks small { font-size: 12px; color: var(--muted); line-height: 1.35; }
+  /* The main window in small: its menu, two covers, the bar. */
+  .mini { position: relative; display: block; aspect-ratio: 3 / 2; border-radius: 8px; background: var(--b); overflow: hidden; box-shadow: 0 0 0 1px var(--line2); }
+  .mini i { position: absolute; inset: 0 auto 0 0; width: 24%; background: var(--r); }
+  .mini u { position: absolute; top: 18%; left: 33%; width: 26%; height: 34%; border-radius: 3px; background: var(--l); }
+  .mini u + u { left: 65%; }
+  .mini s { position: absolute; left: 33%; bottom: 16%; width: 40%; height: 5px; border-radius: 3px; background: var(--h); }
+  .mini.half::after { content: ""; position: absolute; inset: 0; clip-path: polygon(100% 0, 100% 100%, 0 100%); background: #f6f6f7; }
+  .looks label:hover .mini { box-shadow: 0 0 0 1px var(--muted); }
+  .looks label.on .mini { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--hero); }
+
+  .accents { display: flex; align-items: center; gap: 7px; }
+  .sw { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: var(--sw); }
+  .sw.on { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--text); }
+  .sw.own { width: auto; height: 28px; padding: 0 11px; margin-right: 3px; border-radius: 14px; background: var(--field); border: 1px solid var(--line2); color: var(--text-2); font-size: 12.5px; }
+  .feed-preview { font-size: 12.5px; padding: 10px 12px; margin-top: 10px; border-radius: 8px; background: var(--card-hover); display: flex; flex-direction: column; gap: 2px; max-height: 200px; overflow: auto; }
+
+  @media (max-width: 1000px) { .path { width: 320px; } .settings .row > select { width: 210px; } }
+</style>

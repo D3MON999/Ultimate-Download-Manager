@@ -243,6 +243,17 @@ pub fn set_proxy(proxy: udm_engine::Proxy) {
     }
 }
 
+/// The proxy shared with [`set_proxy`].
+pub fn proxy() -> udm_engine::Proxy {
+    PROXY.read().unwrap().clone()
+}
+
+/// Whether a helper's run for `url` goes through a proxy (never asked while an adapter is
+/// chosen: its relay carries the helpers then).
+pub(crate) fn proxied(url: &url::Url) -> bool {
+    route().is_any() && proxy_given(&proxy(), Some(url)) != ProxyGiven::Nothing
+}
+
 /// How the proxy for a helper's run is given to it. A login is never put on the command line,
 /// where other programs can read it (the cookies neither): only in the environment.
 #[derive(Debug, PartialEq, Eq)]

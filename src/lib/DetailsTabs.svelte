@@ -487,67 +487,67 @@
 
 <style>
   .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); }
-  .tabs button { position: relative; height: 32px; padding: 0 12px; border: 0; background: none; color: var(--muted); font-size: 12.5px; display: inline-flex; align-items: center; gap: 6px; }
+  .tabs button { position: relative; height: 32px; padding: 0 12px; border: 0; background: none; color: var(--muted); font-size: 13px; display: inline-flex; align-items: center; gap: 6px; }
   .tabs button:hover { color: var(--text); }
   .tabs button.on { color: var(--text); }
   .tabs button.on::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; background: var(--text); border-radius: 2px; }
   .tabs em { font: normal 12px var(--mono); color: var(--muted); }
   .pane { flex: 1; min-height: 0; overflow: auto; padding-top: 10px; }
   .muted { color: var(--muted); }
-  .small { font-size: 11.5px; }
+  .small { font-size: 12px; }
   .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
   .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
   p { margin: 4px 0; }
-  .label { margin: 12px 0 6px; font-size: 11px; color: var(--muted); letter-spacing: 0.04em; }
+  .label { margin: 12px 0 6px; font-size: 12px; color: var(--muted); }
 
   .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px var(--s4); margin: 0; }
   .facts > div { min-width: 0; }
   .facts .wide { grid-column: 1 / -1; display: grid; grid-template-columns: 90px 1fr; align-items: baseline; gap: var(--s3); }
-  .facts dt { font-size: 11px; color: var(--muted); letter-spacing: 0.04em; }
-  .facts dd { margin: 2px 0 0; font-size: 12.5px; color: var(--text-2); }
+  .facts dt { font-size: 12px; color: var(--muted); }
+  .facts dd { margin: 2px 0 0; font-size: 13px; color: var(--text-2); }
   .facts dd.path { margin: 0; }
 
   .pieces { display: flex; height: 14px; gap: 0; border-radius: 3px; overflow: hidden; background: var(--line); }
   .pieces i { flex: 1; background: var(--bar); }
 
   /* Content */
-  .ctable, .ptable { font-size: 12.5px; }
+  .ctable, .ptable { font-size: 13px; }
   .chead, .crow { display: grid; grid-template-columns: minmax(0, 1fr) 96px 170px 90px; align-items: center; gap: 10px; }
-  .chead, .phead { height: 26px; color: var(--muted); font-size: 11px; letter-spacing: 0.04em; border-bottom: 1px solid var(--line); position: sticky; top: -10px; background: var(--card); z-index: 1; }
+  .chead, .phead { height: 26px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line); position: sticky; top: -10px; background: var(--card); z-index: 1; }
   .crow { height: 28px; border-bottom: 1px solid var(--line); color: var(--text-2); }
   .crow:hover { background: var(--card-hover); }
   .crow.skip { color: var(--muted); }
   .crow.dir { color: var(--text); }
   .cname { display: flex; align-items: center; gap: 6px; min-width: 0; padding-left: calc(var(--d) * 18px); }
   .fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .twist { width: 16px; flex: none; border: 0; background: none; color: var(--muted); padding: 0; font-size: 11px; text-align: center; }
-  .cname input { width: 14px; height: 14px; margin: 0; accent-color: var(--text); flex: none; }
+  .twist { width: 16px; flex: none; border: 0; background: none; color: var(--muted); padding: 0; font-size: 12px; text-align: center; }
+  .cname input { width: 14px; height: 14px; margin: 0; accent-color: var(--hero); flex: none; }
   .num { text-align: right; }
   .cprog { display: flex; align-items: center; gap: 8px; }
   .bar { flex: 1; height: 5px; border-radius: 3px; background: var(--line2); overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--bar); transition: width 400ms linear; }
   .bar.done i { background: var(--text-2); }
-  .pc { width: 44px; text-align: right; font-size: 11px; color: var(--muted); }
+  .pc { width: 44px; text-align: right; font-size: 12px; color: var(--muted); }
 
   /* Peers, connections */
   .phead, .prow { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 54px 100px 100px; align-items: center; gap: 10px; }
   .conns .phead, .conns .prow { grid-template-columns: 40px minmax(0, 1fr) 110px 110px; }
   .prow { height: 28px; border-bottom: 1px solid var(--line); color: var(--text-2); }
   .trackers { list-style: none; margin: 0; padding: 0; }
-  .trackers li { padding: 7px 0; border-bottom: 1px solid var(--line); color: var(--text-2); font-size: 12.5px; }
+  .trackers li { padding: 7px 0; border-bottom: 1px solid var(--line); color: var(--text-2); font-size: 13px; }
   .segmap { display: flex; gap: 2px; height: 14px; }
   .opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px 24px; }
   .opt .label { margin-top: 0; }
   .opt-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .opt-row.tbar { margin-bottom: 8px; }
-  .oin { flex: 1; min-width: 120px; height: 30px; padding: 0 10px; border: 1px solid var(--line2); border-radius: 7px; background: var(--field); color: var(--text); font: inherit; font-size: 12.5px; outline: none; }
+  .oin { flex: 1; min-width: 120px; height: 30px; padding: 0 10px; border: 1px solid var(--line2); border-radius: 7px; background: var(--field); color: var(--text); font: inherit; font-size: 13px; outline: none; }
   .oin:focus { border-color: var(--text-2); }
   .oin.narrow { flex: 0 0 110px; }
-  .obtn { height: 30px; padding: 0 12px; border: 1px solid var(--line2); border-radius: 7px; background: transparent; color: var(--text-2); font-size: 12.5px; }
+  .obtn { height: 30px; padding: 0 12px; border: 1px solid var(--line2); border-radius: 7px; background: transparent; color: var(--text-2); font-size: 13px; }
   .obtn:hover:not(:disabled) { border-color: var(--line3); color: var(--text); }
   .obtn:disabled { opacity: 0.4; }
   .check { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); }
-  .check input { accent-color: var(--text); }
+  .check input { accent-color: var(--hero); }
   textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line2); border-radius: 7px; background: var(--field); color: var(--text); font: 12px var(--mono); resize: vertical; outline: none; margin-bottom: 6px; }
   .mirror { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 4px; }
   .good { color: var(--up); }

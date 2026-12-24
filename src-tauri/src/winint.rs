@@ -63,3 +63,57 @@ fn owned(key: &str, exe: &str) -> bool {
         .output()
         .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).to_ascii_lowercase().contains(&exe.to_ascii_lowercase()))
 }
+
+/// Another program opens magnet links or .torrent files now.
+pub fn torrents_taken() -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CHOICE: &str = r"HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\magnet\UserChoice";
+        const FILES: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.torrent\UserChoice";
+        let exe = std::env::current_exe().map(|e| e.display().to_string()).unwrap_or_default();
+        [
+            (r"HKCR\magnet\shell\open\command", None),
+            (r"HKCR\.torrent", None),
+            (CHOICE, Some("ProgId")),
+            (FILES, Some("ProgId")),
+        ]
+        .into_iter()
+        .any(|(key, value)| {
+            let mut args = vec!["query", key];
+            args.extend(value.map_or(vec!["/ve"], |v| vec!["/v", v]));
+            std::process::Command::new("reg")
+                .args(args)
+                .creation_flags(0x0800_0000)
+                .output()
+                .is_ok_and(|o| o.status.success() && another(&String::from_utf8_lossy(&o.stdout), &exe))
+        })
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+/// `reg query`'s answer holds a value that isn't this program's.
+#[cfg(windows)]
+fn another(answer: &str, exe: &str) -> bool {
+    let answer = answer.to_ascii_lowercase();
+    let value = ["reg_sz", "reg_expand_sz"].iter().find_map(|t| answer.split_once(t)).map(|(_, v)| v.trim()).unwrap_or("");
+    !value.is_empty() && !value.contains("ultimatedownloadmanager.torrent") && !(!exe.is_empty() && value.contains(&exe.to_ascii_lowercase()))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::another;
+
+    #[test]
+    fn knows_its_own_handlers_from_others() {
+        let exe = r"C:\Apps\udm.exe";
+        let said = |v: &str| format!("\r\nHKEY_CLASSES_ROOT\\magnet\r\n    (Default)    REG_SZ    {v}\r\n\r\n");
+        assert!(another(&said(r#""C:\Program Files\qBittorrent\qbittorrent.exe" "%1""#), exe));
+        assert!(!another(&said(r#""C:\Apps\UDM.exe" "%1""#), exe));
+        assert!(!another(&said("UltimateDownloadManager.torrent"), exe));
+        // No value, or an empty one: nothing opens them.
+        assert!(!another(&said(""), exe));
+        assert!(!another("\r\nHKEY_CLASSES_ROOT\\.torrent\r\n    (Default)    (value not set)\r\n", exe));
+    }
+}

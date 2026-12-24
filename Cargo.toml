@@ -119,6 +119,10 @@ opt-level = 3
 debug = false
 incremental = false
 
+# Its end-to-end tests read function names from the debug info.
+[profile.dev.package.udm-crash]
+debug = 1
+
 [profile.dev.package."*"]
 debug = false
 

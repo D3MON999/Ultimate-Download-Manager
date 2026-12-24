@@ -85,12 +85,12 @@
 
 <style>
   .sp { position: relative; display: inline-flex; }
-  .pill { display: inline-flex; align-items: center; gap: 8px; height: 22px; padding: 0 4px 0 10px; border-radius: 999px; border: 1px solid var(--line2); background: var(--surface-high, var(--card)); color: var(--text); font-size: 11.5px; transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease); }
+  .pill { display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 4px 0 12px; border-radius: 999px; border: 1px solid var(--line2); background: var(--surface-high, var(--card)); color: var(--text); font-size: 13px; transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease); }
   .pill:hover { border-color: var(--line3); }
   .pill.idle { color: var(--text-2); }
   .arrow { color: var(--lamp); font-weight: 600; }
   .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
-  .lim { display: inline-flex; align-items: center; gap: 4px; height: 16px; padding: 0 7px; border-radius: 999px; background: var(--line); color: var(--muted); font: 11px var(--mono); }
+  .lim { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: 999px; background: var(--line); color: var(--muted); font: 12px var(--mono); }
   .pill.limited .lim { background: var(--bar-soft); color: var(--lamp); }
   .pop { position: absolute; bottom: calc(100% + 8px); right: 0; width: 290px; padding: 14px; border-radius: 14px; background: var(--card); border: 1px solid var(--line2); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45); display: flex; flex-direction: column; gap: 10px; z-index: 30; white-space: normal; animation: udm-rise-in var(--t-enter) var(--ease-enter) both; transform-origin: bottom right; }
   .pop b { font-size: 13px; font-weight: 500; color: var(--text); }
@@ -105,5 +105,5 @@
   .custom .opt { padding: 0 14px; }
   .check { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); }
   .check input { accent-color: var(--lamp); margin: 0; }
-  .now { margin: 0; font-size: 11.5px; color: var(--lamp); }
+  .now { margin: 0; font-size: 12px; color: var(--lamp); }
 </style>

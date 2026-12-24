@@ -188,7 +188,7 @@
   .logo { display: grid; place-items: center; flex: none; }
   .nums { min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
   .nums b { font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; }
-  .nums span { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nums span { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
   .ib { width: 28px; height: 28px; flex: none; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); display: grid; place-items: center; }
   .ib:hover { background: var(--card-hover); color: var(--text); }
@@ -200,14 +200,14 @@
   .it { padding: 8px; border-radius: 10px; display: flex; flex-direction: column; gap: 5px; }
   .it:hover { background: var(--card-hover); }
   .line { display: flex; align-items: center; gap: 8px; }
-  .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: 12.5px; }
+  .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: 13px; }
   .mini { width: 22px; height: 22px; border-radius: 6px; border: 1px solid var(--line2); background: transparent; color: var(--text-2); display: grid; place-items: center; flex: none; }
   .mini:hover { color: var(--text); border-color: var(--line3); }
   .bar { height: 4px; border-radius: 2px; background: var(--line2); overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--st-active); border-radius: 2px; transition: width 450ms linear; }
   .it.queued .bar i { background: var(--st-wait); }
   .it.paused .bar i { background: var(--st-paused); }
-  .meta { color: var(--muted); font-size: 11px; }
+  .meta { color: var(--muted); font-size: 12px; }
   .empty { margin: 30px 12px; text-align: center; color: var(--muted); }
-  .pfoot { padding: 8px 12px; border-top: 1px dashed var(--line2); color: var(--muted); text-align: center; font-size: 11px; }
+  .pfoot { padding: 8px 12px; border-top: 1px dashed var(--line2); color: var(--muted); text-align: center; font-size: 12px; }
 </style>

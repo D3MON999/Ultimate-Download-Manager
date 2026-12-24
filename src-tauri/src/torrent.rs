@@ -467,12 +467,10 @@ pub async fn create(m: &Arc<Manager>, source: &std::path::Path, trackers: &str, 
 pub async fn port_check(m: &Arc<Manager>) -> Result<serde_json::Value, String> {
     let s = m.swarm.session().await?;
     let port = s.listen_addr().map(|a| a.port()).ok_or("Torrents aren't listening for peers (Settings → Torrents).")?;
-    let v: serde_json::Value = reqwest::Client::builder()
-        .user_agent(crate::manager::UDM_AGENT)
+    let ask = format!("https://ifconfig.co/port/{port}");
+    let v: serde_json::Value = crate::scheduler::client(&ask, crate::manager::UDM_AGENT)?
+        .get(&ask)
         .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| e.to_string())?
-        .get(format!("https://ifconfig.co/port/{port}"))
         .header("Accept", "application/json")
         .send()
         .await
