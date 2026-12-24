@@ -8089,7 +8089,7 @@ checksum = "214ca0b2191785cbc06209b9ca1861e048e39b5ba33574b3cedd58363d5bb5f6"
 
 [[package]]
 name = "udm"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aes",
  "arboard",
@@ -8136,7 +8136,7 @@ dependencies = [
 
 [[package]]
 name = "udm-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -8155,7 +8155,7 @@ dependencies = [
 
 [[package]]
 name = "udm-crash"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "breakpad-symbols",
  "chrono",
@@ -8180,7 +8180,7 @@ dependencies = [
 
 [[package]]
 name = "udm-debrid"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytes",
  "futures",
@@ -8199,7 +8199,7 @@ dependencies = [
 
 [[package]]
 name = "udm-engine"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -8243,7 +8243,7 @@ dependencies = [
 
 [[package]]
 name = "udm-extract"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "flate2",
  "lzma-rust2",
@@ -8256,7 +8256,7 @@ dependencies = [
 
 [[package]]
 name = "udm-geo"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "lzma-rust2",
  "png 0.18.1",
@@ -8265,7 +8265,7 @@ dependencies = [
 
 [[package]]
 name = "udm-ipc"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "craft-atomic",
  "dirs 7.0.0",
@@ -8277,7 +8277,7 @@ dependencies = [
 
 [[package]]
 name = "udm-labserver"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -8302,7 +8302,7 @@ dependencies = [
 
 [[package]]
 name = "udm-nmhost"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "serde",
@@ -8313,7 +8313,7 @@ dependencies = [
 
 [[package]]
 name = "udm-remote"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -8334,7 +8334,7 @@ dependencies = [
 
 [[package]]
 name = "udm-tools"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -8358,7 +8358,7 @@ dependencies = [
 
 [[package]]
 name = "udm-torrent"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "flate2",
  "librqbit",
