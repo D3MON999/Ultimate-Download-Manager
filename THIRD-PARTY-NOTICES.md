@@ -16,6 +16,6 @@ modified for Ultimate Download Manager.
 - IP-to-country data (`crates/geo/data/ipcountry.bin.xz`): IP Geolocation by DB-IP
   (https://db-ip.com), Creative Commons Attribution 4.0 International
   (https://creativecommons.org/licenses/by/4.0/).
-- librqbit (Apache-2.0), Tauri (MIT or Apache-2.0), Svelte (MIT), Geist fonts (SIL Open Font
+- librqbit (Apache-2.0), Tauri (MIT or Apache-2.0), Svelte (MIT), Figtree and Geist fonts (SIL Open Font
   License 1.1), and the other Rust and npm dependencies, each under its own license as listed
   in `Cargo.lock` and `package-lock.json`.
