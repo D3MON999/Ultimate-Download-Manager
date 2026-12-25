@@ -25,7 +25,6 @@
   const pct = $derived(row ? (row.state === "done" ? 100 : fmt.percent(row.done, row.size)) : null);
   const file = $derived(details?.kind === "file" ? details.file : null);
   const parts = $derived(file?.segments ?? []);
-  const total = $derived(parts.length ? parts[parts.length - 1][2] : 0);
   const statusText = $derived.by(() => {
     if (!row) return "";
     switch (row.state) {
@@ -37,7 +36,20 @@
     }
   });
 
+  // The last minute of speed, two samples a second, and its middle and top.
+  let speeds = $state<number[]>([]);
+  const now = $derived(row?.state === "downloading" ? row.speed : 0);
+  const peak = $derived(Math.max(1, ...speeds));
+  const average = $derived(speeds.length ? speeds.reduce((a, b) => a + b, 0) / speeds.length : 0);
+  const line = $derived(speeds.map((v, i) => `${(((120 - speeds.length + i) / 119) * 100).toFixed(2)},${(38 - (v / peak) * 34).toFixed(2)}`).join(" "));
+  const from = $derived(((120 - speeds.length) / 119) * 100);
+
   async function load() {
+    await look();
+    if (row?.state === "downloading") speeds = [...speeds.slice(-119), row.speed];
+  }
+
+  async function look() {
     if (!inTauri) {
       row = demoRow();
       details = demoDetails();
@@ -135,32 +147,42 @@
     </div>
 
     <div class="big">
-      <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={pct ?? undefined} aria-label="Progress">
-        <i style="width:{pct ?? (row.state === 'downloading' ? 100 : 0)}%" class:indet={pct == null && row.state === "downloading"} class:paused={row.state === "paused" || row.state === "queued"} class:failed={row.state === "failed"} class:done={row.state === "done"}></i>
-      </div>
-      <span class="pc mono">{pct != null ? `${pct.toFixed(1)}%` : ""}</span>
+      <span class="pc">{pct != null ? pct.toFixed(1) : "—"}<i>%</i></span>
+      <span class="of">{row.state === "done" ? fmt.bytes(row.size) : row.size ? `${fmt.bytes(row.done)} of ${fmt.bytes(row.size)}` : fmt.bytes(row.done)}</span>
+      {#if row.state === "downloading"}
+        <dl>
+          <div><dt>Time left</dt><dd>{fmt.eta(row.eta) || "Working it out"}</dd></div>
+          <div><dt>{row.kind === "torrent" ? "Peers" : "Connections"}</dt><dd>{row.conns}</dd></div>
+          <div><dt>Can resume</dt><dd>{file?.resumable == null ? "—" : file.resumable ? "Yes" : "No"}</dd></div>
+        </dl>
+      {/if}
     </div>
 
-    <dl class="facts">
-      <div><dt>File size</dt><dd class="mono">{fmt.bytes(row.size)}</dd></div>
-      <div><dt>Downloaded</dt><dd class="mono">{fmt.bytes(row.state === "done" ? row.size : row.done)}</dd></div>
-      <div><dt>Transfer rate</dt><dd class="mono">{row.state === "downloading" ? fmt.speed(row.speed) : "—"}</dd></div>
-      <div><dt>Time left</dt><dd class="mono">{row.state === "downloading" ? fmt.eta(row.eta) || "estimating" : "—"}</dd></div>
-      <div><dt>{(row.kind === "torrent" ? "Peers" : "Connections")}</dt><dd class="mono">{row.state === "downloading" ? row.conns : "—"}</dd></div>
-      <div><dt>Resume</dt><dd>{file?.resumable == null ? "—" : file.resumable ? "Yes" : "No"}</dd></div>
-      {#if file?.server && row.state === "downloading"}
-        <div class="wide"><dt>{file.server.proxied ? "Proxy" : "Server"}</dt><dd><ServerFlag server={file.server} /></dd></div>
-      {/if}
-    </dl>
-
-    {#if parts.length > 1 && row.state !== "done"}
-      <div class="lb">Parts ({parts.length} connections)</div>
-      <div class="segmap" aria-label="Parts downloaded">
+    <!-- One bar: the whole file, each connection filling its part in its own colour. -->
+    <div class="bar" class:split={parts.length > 1 && row.state !== "done"} role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={pct ?? undefined} aria-label="Progress">
+      {#if parts.length > 1 && row.state !== "done"}
         {#each parts as [s, c, e], i (i)}
-          <span style="flex:{Math.max(1, e - s)}"><i style="width:{e > s ? ((c - s) / (e - s)) * 100 : 100}%"></i></span>
+          <span style="flex:{Math.max(1, e - s)}" title="{fmt.bytes(s)} to {fmt.bytes(e)}"><i class="c{i % 6}" class:paused={row.state === "paused" || row.state === "queued"} class:failed={row.state === "failed"} style="width:{e > s ? ((c - s) / (e - s)) * 100 : 100}%"></i></span>
         {/each}
+      {:else}
+        <span style="flex:1"><i style="width:{pct ?? (row.state === 'downloading' ? 100 : 0)}%" class:indet={pct == null && row.state === "downloading"} class:paused={row.state === "paused" || row.state === "queued"} class:failed={row.state === "failed"}></i></span>
+      {/if}
+    </div>
+
+    {#if speeds.length > 1 && row.state !== "failed"}
+      <div class="rate">
+        <svg viewBox="0 0 100 40" preserveAspectRatio="none" role="img" aria-label="Speed over the last minute, at most {fmt.speed(peak)}">
+          <polygon points="{from.toFixed(2)},40 {line} 100,40" /><polyline points={line} />
+        </svg>
+        <dl>
+          <div class="first"><dt>Now</dt><dd>{row.state === "downloading" ? fmt.speed(now) : "—"}</dd></div>
+          <div><dt>Average</dt><dd>{fmt.speed(average)}</dd></div>
+          <div><dt>Fastest</dt><dd>{fmt.speed(peak)}</dd></div>
+        </dl>
       </div>
-      {#if total}<div class="scale mono"><span>0</span><span>{fmt.bytes(total)}</span></div>{/if}
+    {/if}
+    {#if file?.server && row.state === "downloading"}
+      <div class="from"><span>{file.server.proxied ? "Proxy" : "Server"}</span><ServerFlag server={file.server} /></div>
     {/if}
 
     {#if row.state === "failed" && row.error}<div class="ebw"><ErrorBox row={row} onsay={(t) => (gone = t)} /></div>{/if}
@@ -203,23 +225,35 @@
   .status { font-size: 13px; color: var(--muted); }
   .good { color: var(--up); }
   .bad { color: var(--down); }
-  .big { display: flex; align-items: center; gap: 12px; margin: 16px 0 6px; }
-  .bar { flex: 1; height: 12px; border-radius: 6px; background: var(--line2); overflow: hidden; }
-  .bar i { display: block; height: 100%; background: var(--bar); border-radius: 6px; transition: width 450ms linear; }
+  .big { display: flex; align-items: baseline; gap: 12px; margin: 16px 0 12px; font-variant-numeric: tabular-nums; }
+  .pc { font-size: 40px; line-height: 1; font-weight: 600; letter-spacing: -0.01em; }
+  .pc i { font-style: normal; font-size: 20px; font-weight: 500; color: var(--muted); margin-left: 2px; }
+  .of { color: var(--text-2); font-size: 13px; white-space: nowrap; }
+  dl { display: flex; gap: 20px; margin: 0; font-variant-numeric: tabular-nums; }
+  .big dl { margin-left: auto; text-align: right; }
+  dt { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  dd { margin: 2px 0 0; font-size: 14px; font-weight: 500; white-space: nowrap; }
+  .bar { flex: none; display: flex; gap: 3px; height: 14px; }
+  .bar span { min-width: 2px; border-radius: 4px; background: var(--track, var(--line2)); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--bar); transition: width 450ms linear; }
+  /* A colour for each connection, from the accent through warm ones. */
+  .bar .c1 { background: #a3d14a; }
+  .bar .c2 { background: #e8c547; }
+  .bar .c3 { background: #f0a63c; }
+  .bar .c4 { background: #f2774f; }
+  .bar .c5 { background: #f06292; }
   .bar i.paused { background: var(--muted); }
   .bar i.failed { background: var(--down); }
   .bar i.indet { opacity: 0.45; animation: pulse 1.2s ease-in-out infinite; }
-  .pc { width: 58px; text-align: right; font-size: 14px; font-weight: 600; }
   .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
-  .facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 16px; margin: 10px 0 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
-  .facts dt { font-size: 12px; color: var(--muted); }
-  .facts dd { margin: 2px 0 0; font-size: 13px; color: var(--text); }
-  .facts .wide { grid-column: 1 / -1; }
-  .lb { color: var(--muted); font-size: 12px; margin: 12px 0 5px; }
-  .segmap { display: flex; gap: 2px; height: 14px; }
-  .segmap span { background: var(--line2); border-radius: 2px; overflow: hidden; min-width: 2px; }
-  .segmap i { display: block; height: 100%; background: var(--bar); transition: width 450ms linear; }
-  .scale { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 3px; }
+  .rate { display: flex; align-items: stretch; gap: 20px; margin-top: 16px; padding: 12px 16px; border-radius: 12px; background: var(--card); }
+  .rate svg { flex: 1; min-width: 0; height: 104px; }
+  .rate dl { flex-direction: column; justify-content: space-between; gap: 4px; min-width: 88px; text-align: right; }
+  .rate .first dd { color: var(--lamp); }
+  polygon { fill: var(--bar-soft); }
+  polyline { fill: none; stroke: var(--bar); stroke-width: 2; vector-effect: non-scaling-stroke; }
+  .from { display: flex; align-items: center; gap: 12px; margin-top: 12px; font-size: 13px; }
+  .from > span { color: var(--muted); }
   .ebw { margin-top: 10px; }
   .addr { margin-top: 10px; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
   .foot { margin-top: auto; padding-top: 14px; display: flex; gap: 8px; align-items: center; border-top: 1px solid var(--line); }

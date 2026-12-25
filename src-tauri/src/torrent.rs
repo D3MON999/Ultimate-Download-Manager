@@ -160,7 +160,7 @@ pub async fn meta(m: &Arc<Manager>, text: &str) -> Result<MetaView, String> {
 
 /// Start a looked-up torrent with the chosen files (None: all) in `dir`.
 pub async fn add(m: &Arc<Manager>, hash: &str, files: Option<Vec<usize>>, dir: Option<PathBuf>) -> Result<i64, String> {
-    let meta = m
+    let mut meta = m
         .swarm
         .metas
         .lock()
@@ -179,6 +179,14 @@ pub async fn add(m: &Arc<Manager>, hash: &str, files: Option<Vec<usize>>, dir: O
     }
     let dir = dir.unwrap_or_else(|| m.default_dir("torrents"));
     let folder = meta.folder_in(&dir);
+    // The person's own trackers, but never on a private torrent (its tracker alone knows its peers).
+    let more = tracker_lines(&m.settings().extra_trackers);
+    if !more.is_empty()
+        && !private(&meta.torrent)
+        && let Some(t) = udm_torrent::trackers::add(&meta.torrent, &more)
+    {
+        meta.torrent = t;
+    }
     let session = m.swarm.session().await?;
     let saved = m.swarm.torrent_file(hash);
     if let Some(parent) = saved.parent() {
@@ -201,6 +209,19 @@ pub async fn add(m: &Arc<Manager>, hash: &str, files: Option<Vec<usize>>, dir: O
     let magnet = udm_torrent::magnet_link(&meta.torrent).unwrap_or_else(|| format!("magnet:?xt=urn:btih:{hash}"));
     let opts = serde_json::to_string(&TorrentOpts { hash: hash.to_owned(), files, ..Default::default() }).map_err(|e| e.to_string())?;
     m.add_torrent_row(&magnet, &meta.name, &dir, &folder, size, &opts)
+}
+
+/// The tracker addresses in a text, one per line or apart by spaces.
+fn tracker_lines(text: &str) -> Vec<String> {
+    text.split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|t| t.starts_with("http://") || t.starts_with("https://") || t.starts_with("udp://") || t.starts_with("wss://"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A .torrent marked private (BEP 27).
+fn private(torrent: &[u8]) -> bool {
+    torrent.windows(12).any(|w| w == b"7:privatei1e")
 }
 
 fn opts_of(item: &store::Item) -> Option<TorrentOpts> {
@@ -503,12 +524,7 @@ pub async fn reannounce(m: &Arc<Manager>, item: &store::Item) -> Result<(), Stri
 /// Add trackers (one address per line) to a torrent, kept in its saved .torrent.
 pub async fn add_trackers(m: &Arc<Manager>, item: &store::Item, text: &str) -> Result<usize, String> {
     let o = opts_of(item).ok_or("This torrent has lost its details")?;
-    let more: Vec<String> = text
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .map(str::trim)
-        .filter(|t| t.starts_with("http://") || t.starts_with("https://") || t.starts_with("udp://") || t.starts_with("wss://"))
-        .map(str::to_owned)
-        .collect();
+    let more = tracker_lines(text);
     if more.is_empty() {
         return Err("Paste tracker addresses (http://, https:// or udp://), one per line.".into());
     }

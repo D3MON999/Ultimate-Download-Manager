@@ -84,6 +84,7 @@ fn look(app: &AppHandle, m: &Manager) -> Facts {
 
 /// A download has finished: do what the settings say once there's nothing left to do.
 pub fn download_finished(app: &AppHandle, m: &Arc<Manager>) {
+    crate::once::finished_one();
     if WATCHING.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -92,6 +93,10 @@ pub fn download_finished(app: &AppHandle, m: &Arc<Manager>) {
         tokio::time::sleep(SETTLE).await;
         let started = std::time::Instant::now();
         loop {
+            // Something else is chosen for this time (`once`): it needs the app open.
+            if crate::once::chosen() {
+                break;
+            }
             let exit = m.settings().app_after_done == "exit";
             match blocker(&look(&app, &m), exit) {
                 Some(Busy::Downloads | Busy::InUse) => break,

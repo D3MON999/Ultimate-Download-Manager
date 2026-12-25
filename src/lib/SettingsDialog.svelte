@@ -43,6 +43,8 @@
 
   let installing = $state(false);
 
+  const OPENABLE: [string, string][] = [["video", "Videos"], ["music", "Music"], ["docs", "Documents"], ["images", "Pictures"]];
+
   let adapters = $state<{ name: string; description: string | null; up: boolean; addresses: string[] }[]>([]);
 
   let accounts = $state<{ id: number; service: string; user: string; key_page: string }[]>([]);
@@ -294,7 +296,7 @@
         slow_to: "18:00", slow_limit_kib: 1024, remote_on: false, remote_port: 8463, update_repo: "", check_updates: true,
         torrent_port: 0, torrent_dht: true, torrent_upnp: true, torrent_down_kib: 0, torrent_up_kib: 0, seed_ratio: 0, seed_minutes: 0,
         torrent_blocklist: "", feeds: [], rss_minutes: 30, proxy: "", reconnect_command: "", archive_passwords: [], rules: [],
-        theme: "pine", accent: "", float_window: false, tray_speed: true, keep_awake: true, autostart: true, sound: false, ask_where: true, ask_skip_types: [], last_dirs: {}, fav_dirs: [], recent_dirs: [], layout: "shelf",
+        theme: "pine", accent: "", float_window: false, tray_speed: true, keep_awake: true, autostart: true, sound: false, sound_file: "", open_kinds: [], ui_scale: 100, extra_trackers: "", ask_where: true, ask_skip_types: [], last_dirs: {}, fav_dirs: [], recent_dirs: [], layout: "shelf",
         handle_torrents: true, txt_menu: true, hotkey: "CommandOrControl+Alt+D", complete_window: true, complete_min_mb: 50, app_after_done: "tray", window_after_done: "show",
         asked_torrents: true, site_limits: [], queues: [{ id: "night", name: "Tonight", parallel: 2, paused: false, from: "01:00", to: "07:00" }], main_paused: false, auto_convert: [], forget_after_days: 0,
       } as Settings;
@@ -380,6 +382,10 @@
             <h3>Tell me</h3>
             {@render toggle("notify", "Notify me when a download finishes or fails")}
             {@render toggle("sound", "Play a sound when a download finishes")}
+            {#if draft.sound}
+              <div class="row"><label class="txt" for="snd"><b>Your own sound</b><small>A .wav file, empty for Windows' sound</small></label>
+                <span class="path"><input id="snd" bind:value={draft.sound_file} placeholder="Windows' sound" spellcheck="false" /><button class="ghost" onclick={async () => { const f = await pickFile("Sound", ["wav"]); if (f && draft) draft.sound_file = f; }}>Browse</button></span></div>
+            {/if}
             {@render toggle("complete_window", "Open the Download complete window", "", draft.window_after_done === "close")}
             {#if draft.complete_window && draft.window_after_done !== "close"}
               {@render num("complete_min_mb", "Only for downloads of at least", "", "MB")}
@@ -387,6 +393,7 @@
           </section>
           <section>
             <h3>Afterwards</h3>
+            <div class="row">{@render words("Open these by themselves", "As soon as they finish. Programs never do")}<span class="days">{#each OPENABLE as [kind, name] (kind)}<label class:on={draft.open_kinds.includes(kind)}><input type="checkbox" value={kind} bind:group={draft.open_kinds} />{name}</label>{/each}</span></div>
             {@render seg("app_after_done", "The app", draft.app_after_done === "exit" ? "Closes once nothing is downloading, queued, unpacking or shared. The browser starts it again" : "Hides beside the clock, ready for the next download", [["tray", "Hide"], ["exit", "Close"]])}
             {@render seg("window_after_done", "The download's own window", draft.window_after_done === "close" ? "Closes as soon as the file is saved" : "Stays, with Open and Open folder", [["show", "Show the file"], ["close", "Close"]])}
             {@render num("forget_after_days", "Take finished downloads off the list", "The files stay, 0 for never", "days")}
@@ -407,7 +414,7 @@
             {#if draft.schedule_enabled}
               <div class="row">{@render words("Hours", "")}<span class="times"><input type="time" bind:value={draft.schedule_start} aria-label="From" />to<input type="time" bind:value={draft.schedule_stop} aria-label="Until" /></span></div>
               <div class="row">{@render words("Days", "")}<span class="days">{#each DAYS as d, i (d)}<label class:on={draft.schedule_days[i]}><input type="checkbox" bind:checked={draft.schedule_days[i]} />{d}</label>{/each}</span></div>
-              <label class="row">{@render words("When everything has finished", "")}<select bind:value={draft.when_done}><option value="nothing">Do nothing</option><option value="sleep">Put the computer to sleep</option><option value="shutdown">Shut the computer down</option></select></label>
+              <label class="row">{@render words("When everything has finished", "")}<select bind:value={draft.when_done}><option value="nothing">Do nothing</option><option value="sleep">Put the computer to sleep</option><option value="hibernate">Hibernate the computer</option><option value="shutdown">Shut the computer down</option></select></label>
             {/if}
             {@render toggle("slow_enabled", "Go slower during these hours", "Leaves speed for everyone else")}
             {#if draft.slow_enabled}
@@ -449,9 +456,11 @@
                 {#each ACCENTS as a (a.id)}
                   <button class="sw" class:on={draft.accent === a.id} role="radio" aria-checked={draft.accent === a.id} title={a.name} aria-label={a.name} style="--sw:{a.color}" onclick={() => draft && (draft.accent = a.id)}></button>
                 {/each}
+                <label class="sw mine" class:on={draft.accent.startsWith("#")} title="Your own colour" style={draft.accent.startsWith("#") ? `--sw:${draft.accent}` : ""}><input type="color" aria-label="Your own colour" value={draft.accent.startsWith("#") ? draft.accent : "#3ecf8e"} oninput={(e) => draft && (draft.accent = e.currentTarget.value)} />{#if !draft.accent.startsWith("#")}<Icon name="plus" size={13} />{/if}</label>
               </span>
             </div>
             {@render seg("layout", "Main window", draft.layout === "table" ? "A compact list, for long queues" : "A cover for each download", [["shelf", "Shelf"], ["table", "List"]])}
+            <label class="row">{@render words("Text and button size", "Of the main window")}<select bind:value={draft.ui_scale}>{#each [80, 90, 100, 110, 120, 130] as n (n)}<option value={n}>{n}%</option>{/each}</select></label>
             {@render toggle("float_window", "Floating window", "A small bubble over other windows with the speed. Drop links on it")}
             {@render toggle("tray_speed", "Speed on the icon beside the clock")}
           </section>
@@ -524,7 +533,7 @@
                 <input class="switch" type="checkbox" role="switch" bind:checked={ac.enabled} aria-label="On" />
                 <input bind:value={ac.host} placeholder="Any site" spellcheck="false" aria-label="Site" />
                 <select bind:value={ac.category} aria-label="Type"><option value="">Video and music</option><option value="video">Video</option><option value="music">Music</option></select>
-                <select bind:value={ac.preset} aria-label="Convert to"><option value="mp3">MP3</option><option value="m4a">M4A</option><option value="flac">FLAC</option><option value="mp4">MP4</option><option value="mp4-720">MP4 720p</option><option value="gif">GIF</option></select>
+                <select bind:value={ac.preset} aria-label="Convert to"><option value="mp3">MP3</option><option value="m4a">M4A</option><option value="flac">FLAC</option><option value="mp4-copy">MP4, same quality</option><option value="mp4">MP4</option><option value="mp4-720">MP4 720p</option><option value="gif">GIF</option></select>
                 <label class="tick"><input type="checkbox" bind:checked={ac.delete_original} />Delete original</label>
                 {@render bin("Remove", () => draft && (draft.auto_convert = draft.auto_convert.filter((_, k) => k !== i)))}
               </div>
@@ -548,6 +557,7 @@
             <p class="note">Changes here apply from the next start</p>
             {@render num("torrent_port", "Listening port", "0 picks one at each start", "", 0, 65535)}
             {@render toggle("torrent_dht", "Find peers without trackers", "DHT")}
+            <label class="row tall">{@render words("Trackers to add to every torrent", "One per line, for new torrents. Private ones keep only their own")}<textarea rows="2" bind:value={draft.extra_trackers} placeholder="udp://tracker.opentrackr.org:1337/announce" spellcheck="false"></textarea></label>
             {@render toggle("torrent_upnp", "Ask the router to open the port", "UPnP")}
             <div class="row"><label class="txt" for="bl"><b>IP blocklist</b><small>P2P or eMule .dat file, gzipped is fine</small></label>
               <span class="path"><input id="bl" bind:value={draft.torrent_blocklist} placeholder="None" spellcheck="false" /><button class="ghost" onclick={async () => { const f = await pickFile("Blocklist", ["p2p", "dat", "txt", "gz"]); if (f && draft) draft.torrent_blocklist = f; }}>Browse</button></span></div>
@@ -728,6 +738,9 @@
   .accents { display: flex; align-items: center; gap: 7px; }
   .sw { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: var(--sw); }
   .sw.on { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--text); }
+  .sw.mine { position: relative; display: grid; place-items: center; background: var(--sw, var(--field)); border: 1px solid var(--line2); color: var(--text-2); }
+  .sw.mine input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+  .sw.mine:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
   .sw.own { width: auto; height: 28px; padding: 0 11px; margin-right: 3px; border-radius: 14px; background: var(--field); border: 1px solid var(--line2); color: var(--text-2); font-size: 12.5px; }
   .feed-preview { font-size: 12.5px; padding: 10px 12px; margin-top: 10px; border-radius: 8px; background: var(--card-hover); display: flex; flex-direction: column; gap: 2px; max-height: 200px; overflow: auto; }
 

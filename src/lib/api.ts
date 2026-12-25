@@ -90,12 +90,19 @@ export type Settings = {
   archive_passwords: string[];
   rules: Rule[];
   theme: "dark" | "light" | "system" | "dock" | "pine";
-  /// The accent colour (theme/apply.ts ACCENTS); empty: the theme's own.
+  /// The accent colour (theme/apply.ts ACCENTS, or #rrggbb); empty: the theme's own.
   accent: string;
   theme_dock_seen?: boolean;
   theme_pine_seen?: boolean;
   autostart: boolean;
   sound: boolean;
+  /// A .wav of the person's own for it; empty: Windows'.
+  sound_file: string;
+  /// Kinds of finished files that open by themselves.
+  open_kinds: string[];
+  /// The main window's size, percent.
+  ui_scale: number;
+  extra_trackers: string;
   ask_where: boolean;
   ask_skip_types: string[];
   last_dirs: Record<string, string>;
@@ -197,7 +204,13 @@ export type Stats = {
   bytes: number;
   months: { month: string; files: number; bytes: number }[];
   types: { type: string; files: number; bytes: number }[];
+  /// The last 30 days, today last.
+  days: { files: number; bytes: number }[];
+  sites: { site: string; files: number; bytes: number }[];
 };
+
+/// What happens, this one time, when everything has finished; `left`: seconds to call it off.
+export type AllDone = { what: "" | "exit" | "sleep" | "hibernate" | "shutdown"; left: number | null };
 
 export type ContentFile = { index: number; path: string; size: number; done: number | null; wanted: boolean };
 export type PeerView = { addr: string; client: string | null; fetched: number; uploaded: number; kind: string | null };
@@ -263,6 +276,7 @@ export const api = {
     invoke<void>("torrent_action", { id, action }),
   torrentAddTrackers: (id: number, text: string) => invoke<number>("torrent_add_trackers", { id, text }),
   stats: () => invoke<Stats>("download_stats"),
+  whenAllDone: (what?: AllDone["what"]) => invoke<AllDone>("when_all_done", { what: what ?? null }),
   exportBackup: (path: string) => invoke<number>("export_backup", { path }),
   importBackup: (path: string) => invoke<number>("import_backup", { path }),
   checkFeed: (url: string) => invoke<string[]>("check_feed", { url }),

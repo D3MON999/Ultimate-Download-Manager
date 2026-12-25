@@ -94,7 +94,8 @@ pub struct Settings {
     // ---- The app
     /// `pine` (the default), `dock`, `dark` (Obsidian), `light` or `system`.
     pub theme: String,
-    /// The accent colour (`amber`, `mint`, `sky`…); empty: the theme's own.
+    /// The accent colour (`amber`, `mint`, `sky`…, or the person's own as `#rrggbb`); empty:
+    /// the theme's own.
     pub accent: String,
     /// The floating window: a small bubble on top of other windows with the speed and what is
     /// downloading; links dropped on it are added.
@@ -114,6 +115,14 @@ pub struct Settings {
     pub autostart: bool,
     /// A sound when a download finishes.
     pub sound: bool,
+    /// The person's own sound for it, a .wav file (empty: Windows').
+    pub sound_file: String,
+    /// Kinds of finished files opened by themselves (`OPENABLE`; programs never are).
+    pub open_kinds: Vec<String>,
+    /// The size of the main window's text and buttons, percent.
+    pub ui_scale: u32,
+    /// Trackers added to every new torrent that isn't private, one per line.
+    pub extra_trackers: String,
     /// Ask where to save each download the browser hands over ("Download file info").
     pub ask_where: bool,
     /// File types (extensions) never asked about.
@@ -280,6 +289,9 @@ pub fn wildcard(pattern: &str, text: &str) -> bool {
 /// The accent colours the app offers (src/lib/theme/apply.ts ACCENTS); empty is the theme's own.
 pub const ACCENTS: [&str; 11] = ["", "amber", "mint", "sky", "indigo", "violet", "rose", "coral", "lime", "teal", "gold"];
 
+/// The kinds of files that can open by themselves (`store::category_of`).
+pub const OPENABLE: [&str; 4] = ["video", "music", "docs", "images"];
+
 /// How many recent folders the download windows offer.
 pub const RECENT_DIRS: usize = 8;
 
@@ -339,6 +351,10 @@ impl Default for Settings {
             theme_pine_seen: true,
             autostart: true,
             sound: false,
+            sound_file: String::new(),
+            open_kinds: Vec::new(),
+            ui_scale: 100,
+            extra_trackers: String::new(),
             ask_where: true,
             ask_skip_types: Vec::new(),
             last_dirs: std::collections::HashMap::new(),
@@ -414,7 +430,10 @@ impl Settings {
         if !matches!(self.theme.as_str(), "dark" | "light" | "system" | "dock" | "pine") {
             self.theme = "pine".into();
         }
-        if !ACCENTS.contains(&self.accent.as_str()) {
+        self.ui_scale = self.ui_scale.clamp(80, 130);
+        self.open_kinds.retain(|k| OPENABLE.contains(&k.as_str()));
+        let own = self.accent.strip_prefix('#').is_some_and(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+        if !own && !ACCENTS.contains(&self.accent.as_str()) {
             self.accent.clear();
         }
         if !matches!(self.app_after_done.as_str(), "tray" | "exit") {
@@ -581,6 +600,15 @@ mod tests {
             let s = Settings { handle_torrents: yes, asked_torrents: true, ..Default::default() };
             assert_eq!(after(s, true), (yes, true));
         }
+    }
+
+    #[test]
+    fn hand_edited_looks_and_kinds_are_checked() {
+        let s = |accent: &str| Settings { accent: accent.into(), ..Default::default() }.clamped().accent;
+        assert_eq!((s("#3ECF8e").as_str(), s("mint").as_str()), ("#3ECF8e", "mint"));
+        assert_eq!((s("#fff;x").as_str(), s("url(x)").as_str()), ("", ""));
+        let s = Settings { ui_scale: 900, open_kinds: vec!["programs".into(), "docs".into()], ..Default::default() }.clamped();
+        assert_eq!((s.ui_scale, s.open_kinds), (130, vec!["docs".to_owned()]));
     }
 
     #[test]

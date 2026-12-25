@@ -24,7 +24,7 @@ export const ACCENTS: { id: string; name: string; color: string }[] = [
 
 /// A darker shade of an accent for the light theme, where the bright one is hard to read.
 function forLight(hex: string): string {
-  return `color-mix(in oklab, ${hex} 78%, #000)`;
+  return `color-mix(in oklab, ${hex} 72%, #000)`;
 }
 
 export function applyTheme(pref: string | undefined, accent?: string) {
@@ -34,8 +34,10 @@ export function applyTheme(pref: string | undefined, accent?: string) {
   const name = t === "system" ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "pine") : ["light", "dark", "dock"].includes(t) ? t : "pine";
   const root = document.documentElement;
   root.dataset.theme = name;
-  const pick = ACCENTS.find((a) => a.id === (q?.get("accent") ?? accent));
-  if (pick) root.style.setProperty("--accent", name === "light" ? forLight(pick.color) : pick.color);
+  const id = q?.get("accent") ?? accent ?? "";
+  // One of the offered colours, or the person's own.
+  const color = /^#[0-9a-f]{6}$/i.test(id) ? id : ACCENTS.find((a) => a.id === id)?.color;
+  if (color) root.style.setProperty("--accent", name === "light" ? forLight(color) : color);
   else root.style.removeProperty("--accent");
   return name;
 }

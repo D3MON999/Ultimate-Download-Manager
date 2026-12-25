@@ -17,6 +17,7 @@ mod hosts;
 mod hotkey;
 mod winint;
 mod newdl;
+mod once;
 mod check;
 mod manager;
 mod postprocess;
@@ -536,6 +537,13 @@ fn download_stats(m: Mgr) -> Result<serde_json::Value, String> {
     let done: Vec<_> = rows.iter().filter(|r| r.item.state == store::State::Done).collect();
     let mut months: std::collections::BTreeMap<String, (u64, u64)> = Default::default();
     let mut types: std::collections::BTreeMap<String, (u64, u64)> = Default::default();
+    let mut sites: std::collections::HashMap<String, (u64, u64)> = Default::default();
+    let mut days = [(0u64, 0u64); 30];
+    let day_of = |secs: i64| {
+        use chrono::Datelike;
+        chrono::DateTime::from_timestamp(secs, 0).map_or(0, |t| t.with_timezone(&chrono::Local).num_days_from_ce())
+    };
+    let today = day_of(chrono::Utc::now().timestamp());
     for r in &done {
         let at = r.item.finished_at.unwrap_or(r.item.created_at);
         let month = month_of(at);
@@ -546,12 +554,28 @@ fn download_stats(m: Mgr) -> Result<serde_json::Value, String> {
         let t = types.entry(r.item.category.clone()).or_default();
         t.0 += 1;
         t.1 += size;
+        // The last 30 days, today last, by this computer's clock.
+        let ago = today - day_of(at);
+        if (0..30).contains(&ago) {
+            let d = &mut days[29 - ago as usize];
+            d.0 += 1;
+            d.1 += size;
+        }
+        if let Some(host) = url::Url::parse(&r.item.url).ok().and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_owned())) {
+            let s = sites.entry(host).or_default();
+            s.0 += 1;
+            s.1 += size;
+        }
     }
+    let mut sites: Vec<_> = sites.into_iter().collect();
+    sites.sort_by_key(|(_, (_, b))| std::cmp::Reverse(*b));
     Ok(serde_json::json!({
         "files": done.len(),
         "bytes": done.iter().map(|r| r.item.size.unwrap_or(r.item.done)).sum::<u64>(),
         "months": months.into_iter().rev().take(12).map(|(k, (n, b))| serde_json::json!({"month": k, "files": n, "bytes": b})).collect::<Vec<_>>(),
         "types": types.into_iter().map(|(k, (n, b))| serde_json::json!({"type": k, "files": n, "bytes": b})).collect::<Vec<_>>(),
+        "days": days.iter().map(|(n, b)| serde_json::json!({"files": n, "bytes": b})).collect::<Vec<_>>(),
+        "sites": sites.into_iter().take(6).map(|(k, (n, b))| serde_json::json!({"site": k, "files": n, "bytes": b})).collect::<Vec<_>>(),
     }))
 }
 
@@ -840,7 +864,24 @@ fn get_settings(m: Mgr) -> Settings {
 fn set_settings(app: AppHandle, m: Mgr, settings: Settings) -> Result<Settings, String> {
     let saved = m.set_settings(settings)?;
     apply_remote(&app, &saved);
+    apply_scale(&app, &saved);
     Ok(saved)
+}
+
+/// The main window's text and buttons at the chosen size.
+fn apply_scale(app: &AppHandle, s: &Settings) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.set_zoom(f64::from(s.ui_scale) / 100.0);
+    }
+}
+
+/// What happens, this one time, when everything has finished (None: only ask what is chosen).
+#[tauri::command]
+fn when_all_done(what: Option<String>) -> Result<once::View, String> {
+    match what {
+        Some(w) => once::choose(&w),
+        None => Ok(once::view()),
+    }
 }
 
 #[tauri::command]
@@ -1181,6 +1222,9 @@ pub fn run() {
             let remote = udm_remote::Remote::new(rt, data.join("remote"), sink, texts);
             app.manage(RemoteControl(remote));
             apply_remote(app.handle(), &app.state::<Arc<Manager>>().settings());
+            apply_scale(app.handle(), &app.state::<Arc<Manager>>().settings());
+            let (once_app, once_m) = (app.handle().clone(), app.state::<Arc<Manager>>().inner().clone());
+            tauri::async_runtime::spawn(async move { once::run(once_app, once_m).await });
             update::check_at_start(app.handle().clone(), app.state::<Arc<Manager>>().inner().clone());
             clipboard::start(app.handle().clone());
             let cnl_app = app.handle().clone();
@@ -1224,6 +1268,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             open_main,
+            when_all_done,
             export_diagnostics,
             download_cover,
             drag_out,

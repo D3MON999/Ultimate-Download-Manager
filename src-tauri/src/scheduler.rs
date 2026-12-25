@@ -191,12 +191,14 @@ pub async fn run(m: Arc<Manager>) {
 }
 
 fn when_done(m: &Arc<Manager>, what: &str) {
+    // The person chose something for this time: that, with its notice.
+    if crate::once::chosen() {
+        return;
+    }
     let mut cmd = match what {
-        "sleep" => {
-            m.notify_pub("Downloads finished", "The computer goes to sleep now.");
-            let mut c = std::process::Command::new("rundll32.exe");
-            c.args(["powrprof.dll,SetSuspendState", "0,1,0"]);
-            c
+        "sleep" | "hibernate" => {
+            m.notify_pub("Downloads finished", if what == "sleep" { "The computer goes to sleep now." } else { "The computer hibernates now." });
+            return crate::once::act(&m.app, what);
         }
         "shutdown" => {
             m.notify_pub(

@@ -80,6 +80,12 @@ pub struct Item {
 impl Item {
     /// The name to show: the file's, else the one asked for, else the address's last part.
     pub fn display_name(&self) -> String {
+        // A torrent of one file is saved in the folder itself, whose name says nothing.
+        if self.kind == "torrent"
+            && let Some(n) = &self.name
+        {
+            return n.clone();
+        }
         if let Some(f) = &self.file
             && let Some(n) = Path::new(f).file_name()
         {

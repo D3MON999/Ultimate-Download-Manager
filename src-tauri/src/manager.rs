@@ -656,6 +656,10 @@ impl Manager {
     /// Rename or move a finished download's file (the list follows it).
     pub fn move_file(&self, id: i64, to: &str) -> Res<String> {
         let item = self.item(id)?;
+        // A torrent of one file is saved in the download folder itself: that is what would move.
+        if item.kind == "torrent" {
+            return Err("A torrent's files stay where they are, so it can keep sharing them.".into());
+        }
         let from = item.file.clone().ok_or("It has no file yet.")?;
         if item.state != State::Done {
             return Err("Wait until it has finished.".into());
@@ -959,6 +963,12 @@ impl Manager {
         let running = self.running.lock().unwrap().len();
         let queued = self.store.lock().unwrap().all().unwrap_or_default().iter().filter(|i| i.state == State::Queued).count();
         (running, queued)
+    }
+
+    /// Something is downloading, waiting its turn or about to be tried again.
+    pub fn busy(&self) -> bool {
+        !self.running.lock().unwrap().is_empty()
+            || self.all_items().iter().any(|i| i.state == State::Queued || i.state == State::Downloading || waits_to_retry(i))
     }
 
     /// The limit on all downloads together now (the scheduler's slow hours included).
@@ -1713,6 +1723,7 @@ impl Manager {
                 mark_of_the_web(&path, &item.url, item.referer.as_deref());
                 self.complete_window(id);
                 crate::postprocess::auto_convert(self.clone(), &item, path.clone());
+                crate::postprocess::open_by_itself(&self.settings(), &path);
                 self.notify(
                     "Download finished",
                     &path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(name),

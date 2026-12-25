@@ -238,7 +238,7 @@ pub fn show_progress(app: &AppHandle, id: i64) -> Result<(), String> {
         .initialization_script(format!("window.__UDM_PROGRESS__ = {id};"))
         .title("Downloading")
         .inner_size(600.0, 470.0)
-        .min_inner_size(520.0, 400.0)
+        .min_inner_size(540.0, 470.0)
         .center()
         .focused(true)
         .build()

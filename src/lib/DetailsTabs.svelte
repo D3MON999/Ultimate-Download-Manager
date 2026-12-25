@@ -438,7 +438,7 @@
           </div>
         {/if}
       {/if}
-      {#if row.state === "done" && row.file}
+      {#if row.state === "done" && row.file && !isTorrent}
         <div class="opt">
           <div class="label">Rename or move</div>
           <div class="opt-row">

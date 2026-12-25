@@ -489,6 +489,11 @@
     paletteOpen = false;
     statsOpen = true;
     stats = null;
+    if (!inTauri) {
+      const days = Array.from({ length: 30 }, (_, i) => ({ files: i % 4, bytes: i % 4 ? ((i * 7919) % 13) * 4e8 : 0 }));
+      stats = { files: 214, bytes: 412e9, days, months: [{ month: "2026-12", files: 61, bytes: 98e9 }], types: [{ type: "video", files: 80, bytes: 240e9 }], sites: [{ site: "releases.ubuntu.com", files: 6, bytes: 31e9 }] };
+      return;
+    }
     try {
       stats = await api.stats();
     } catch (e) {
@@ -721,6 +726,7 @@
         if (q.has("clear")) clearOpen = true;
         if (q.has("settings")) settingsOpen = true;
         if (q.has("details")) detailsOpen = true;
+        if (q.has("stats")) openStats();
         if (q.get("theme") || q.get("layout") || q.has("queues") || q.has("limit"))
           prefs = {
             global_limit_kib: q.has("limit") ? 2048 : 0, slow_enabled: false, slow_from: "09:00", slow_to: "18:00", slow_limit_kib: 1024,
@@ -1212,6 +1218,18 @@
     {:else}
       {@const most = Math.max(1, ...stats.months.map((m) => m.bytes))}
       <p class="stat-big"><b>{stats.files}</b> files · <b>{fmt.bytes(stats.bytes)}</b></p>
+      {@const top = Math.max(1, ...stats.days.map((d) => d.bytes))}
+      {@const sum = (n: number) => fmt.bytes(stats!.days.slice(-n).reduce((a, d) => a + d.bytes, 0))}
+      <div class="stat-now"><div><span class="muted">Today</span><b>{sum(1)}</b></div><div><span class="muted">Last 7 days</span><b>{sum(7)}</b></div><div><span class="muted">Last 30 days</span><b>{sum(30)}</b></div></div>
+      <div class="stat-days" role="img" aria-label="Downloaded on each of the last 30 days, at most {fmt.bytes(top)} in one">
+        {#each stats.days as d, i (i)}<i class:now={i === 29} class:none={!d.bytes} style="height:{Math.max(3, (d.bytes / top) * 100)}%" title="{new Date(Date.now() - (29 - i) * 86400000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}: {fmt.bytes(d.bytes)}, {d.files} files"></i>{/each}
+      </div>
+      {#if stats.sites.length}
+        <h3>From where</h3>
+        {#each stats.sites as t (t.site)}
+          <div class="stat-row"><span class="site" title={t.site}>{t.site}</span><span class="stat-bar"><i style="width:{(t.bytes / Math.max(1, stats.bytes)) * 100}%"></i></span><span class="mono">{fmt.bytes(t.bytes)}</span><span class="muted">{t.files}</span></div>
+        {/each}
+      {/if}
       <h3>By month</h3>
       {#each stats.months as m (m.month)}
         <div class="stat-row"><span class="mono">{m.month}</span><span class="stat-bar"><i style="width:{(m.bytes / most) * 100}%"></i></span><span class="mono">{fmt.bytes(m.bytes)}</span><span class="muted">{m.files}</span></div>

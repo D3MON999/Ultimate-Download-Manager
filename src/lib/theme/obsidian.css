@@ -96,7 +96,7 @@
   --focus: #111113;
   --field: #ffffff;
   --sel: #d8dcdb;
-  --accent: #128a5c;
+  --accent: #0f7a51;
   --surface-low: color-mix(in oklab, var(--accent) 3%, #eeeef0);
   color-scheme: light;
 }
